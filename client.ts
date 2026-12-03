@@ -47,6 +47,7 @@ import { CallResult, PromiseResult } from "./common";
 import { Configuration, RetryParams, UserConfigurationParams } from "./configuration";
 import { FgaApiAuthenticationError, FgaError, FgaRequiredParamError, FgaValidationError } from "./errors";
 import {
+  assignCorrelationIds,
   chunkArray,
   generateRandomIdWithNonUniqueFallback,
   setHeaderIfNotSet,
@@ -707,8 +708,38 @@ export class OpenFgaClient extends BaseAPI {
 
 
 
-  private singleBatchCheck(body: BatchCheckRequest, options: ClientRequestOptsWithConsistency & ClientBatchCheckRequestOpts = {}): Promise<BatchCheckResponse>  {
-    return this.api.batchCheck(this.getStoreId(options)!, body, options);
+  private async singleBatchCheck(storeId: string, body: BatchCheckRequest, options: ClientRequestOptsWithConsistency & ClientBatchCheckRequestOpts): Promise<BatchCheckResponse["result"]> {
+    const response = await this.api.batchCheck(storeId, body, options);
+    return response.result;
+  }
+
+  /**
+   * Sends the checks in requests of at most `maxBatchSize` checks, with at most `maxParallelRequests` in flight.
+   * Returns the results of each request, in the order the requests complete.
+   */
+  private async sendBatchChecks(
+    storeId: string,
+    authorizationModelId: string | undefined,
+    checks: BatchCheckItem[],
+    options: ClientRequestOptsWithConsistency & ClientBatchCheckRequestOpts,
+  ): Promise<BatchCheckResponse["result"][]> {
+    const {
+      maxBatchSize = DEFAULT_MAX_BATCH_SIZE,
+      maxParallelRequests = DEFAULT_MAX_METHOD_PARALLEL_REQS,
+    } = options;
+
+    const results: BatchCheckResponse["result"][] = [];
+    const responses = asyncPool(maxParallelRequests, chunkArray(checks, maxBatchSize), (batch: BatchCheckItem[]) =>
+      this.singleBatchCheck(storeId, {
+        checks: batch,
+        authorization_model_id: authorizationModelId,
+        consistency: options.consistency,
+      }, options)
+    );
+    for await (const result of responses) {
+      results.push(result);
+    }
+    return results;
   }
 
   /**
@@ -730,62 +761,39 @@ export class OpenFgaClient extends BaseAPI {
     body: ClientBatchCheckRequest,
     options: ClientRequestOptsWithConsistency & ClientBatchCheckRequestOpts = {}
   ): Promise<ClientBatchCheckResponse> {
-    const {
-      headers = {},
-      maxBatchSize = DEFAULT_MAX_BATCH_SIZE,
-      maxParallelRequests = DEFAULT_MAX_METHOD_PARALLEL_REQS,
-    } = options;
+    const { headers = {} } = options;
 
     setHeaderIfNotSet(headers, CLIENT_BULK_REQUEST_ID_HEADER, generateRandomIdWithNonUniqueFallback());
 
-    const correlationIdToCheck = new Map<string, ClientBatchCheckItem>();
-    const transformed: BatchCheckItem[] = [];
+    const correlationIdToCheck = assignCorrelationIds(body.checks);
 
-    // Validate and transform checks
-    for (const check of body.checks) {
-      // Generate a correlation ID if not provided
-      if (!check.correlationId) {
-        check.correlationId = generateRandomIdWithNonUniqueFallback();
-      }
+    // Transform the checks into the BatchCheckItem format
+    const transformed: BatchCheckItem[] = body.checks.map((check) => ({
+      tuple_key: {
+        user: check.user,
+        relation: check.relation,
+        object: check.object,
+      },
+      context: check.context,
+      contextual_tuples: check.contextualTuples,
+      correlation_id: check.correlationId!,
+    }));
 
-      // Ensure that correlation IDs are unique
-      if (correlationIdToCheck.has(check.correlationId)) {
-        throw new FgaValidationError("correlationId", "When calling batchCheck, correlation IDs must be unique");
-      }
-      correlationIdToCheck.set(check.correlationId, check);
-
-      // Transform the check into the BatchCheckItem format
-      transformed.push({
-        tuple_key: {
-          user: check.user,
-          relation: check.relation,
-          object: check.object,
-        },
-        context: check.context,
-        contextual_tuples: check.contextualTuples,
-        correlation_id: check.correlationId,
-      });
+    if (!transformed.length) {
+      return { result: [] };
     }
 
-    // Split the transformed checks into batches based on maxBatchSize
-    const batchedChecks = chunkArray(transformed, maxBatchSize);
+    const batchResponses = await this.sendBatchChecks(
+      this.getStoreId(options)!,
+      this.getAuthorizationModelId(options),
+      transformed,
+      { ...options, headers },
+    );
 
-    // Execute batch checks in parallel with a limit of maxParallelRequests
+    // Associate the results with their correlation IDs
     const results: ClientBatchCheckSingleResponse[] = [];
-    const batchResponses = asyncPool(maxParallelRequests, batchedChecks, async (batch: BatchCheckItem[]) => {
-      const batchRequest: BatchCheckRequest = {
-        checks: batch,
-        authorization_model_id: this.getAuthorizationModelId(options),
-        consistency: options.consistency,
-      };
-
-      const response = await this.singleBatchCheck(batchRequest, { ...options, headers });
-      return response.result;
-    });
-
-    // Collect the responses and associate them with their correlation IDs
-    for await (const response of batchResponses) {
-      if (response) { 
+    for (const response of batchResponses) {
+      if (response) {
         for (const [correlationId, result] of Object.entries(response)) {
           const check = correlationIdToCheck.get(correlationId);
           if (check && result) {
@@ -801,7 +809,7 @@ export class OpenFgaClient extends BaseAPI {
     }
 
     return { result: results };
-  } 
+  }
 
   /**
    * Expand - Expands the relationships in userset tree format (evaluates)
