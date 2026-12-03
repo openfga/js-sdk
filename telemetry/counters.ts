@@ -23,4 +23,28 @@ export class TelemetryCounters {
     unit: "milliseconds",
     description: "The number of times an access token is requested.",
   };
+
+  static batchCheckChecksRequested: TelemetryCounter = {
+    name: "fga-client.batch_check.checks_requested",
+    unit: "{check}",
+    description: "The number of checks passed to batchCheck with mergeEquivalentChecks on.",
+  };
+
+  static batchCheckChecksSent: TelemetryCounter = {
+    name: "fga-client.batch_check.checks_sent",
+    unit: "{check}",
+    description: "The number of checks sent by batchCheck with mergeEquivalentChecks on, counted when the FGA API answers each request.",
+  };
+
+  static batchCheckMergeFallback: TelemetryCounter = {
+    name: "fga-client.batch_check.merge_fallback",
+    unit: "{call}",
+    description: "The number of batchCheck calls sent unmerged because the authorization model read failed with an error that doesn't fail the call (such as a 429, a 5xx or a timeout), or the checks couldn't be grouped.",
+  };
+
+  static modelCacheLookup: TelemetryCounter = {
+    name: "fga-client.model_cache.lookup",
+    unit: "{lookup}",
+    description: "The number of authorization model cache lookups by batchCheck with mergeEquivalentChecks on.",
+  };
 }

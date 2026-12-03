@@ -22,6 +22,10 @@ export enum TelemetryMetric {
   HistogramRequestDuration = "histogramRequestDuration",
   HistogramQueryDuration = "histogramQueryDuration",
   HistogramHttpRequestDuration = "histogramHttpRequestDuration",
+  CounterBatchCheckChecksRequested = "counterBatchCheckChecksRequested",
+  CounterBatchCheckChecksSent = "counterBatchCheckChecksSent",
+  CounterBatchCheckMergeFallback = "counterBatchCheckMergeFallback",
+  CounterModelCacheLookup = "counterModelCacheLookup",
 }
 
 export class MetricRecorder {
