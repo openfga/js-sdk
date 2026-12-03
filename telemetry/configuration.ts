@@ -62,6 +62,7 @@ export class TelemetryConfiguration implements TelemetryConfig {
     TelemetryAttribute.FgaClientRequestModelId,
     TelemetryAttribute.HttpRequestResendCount,
     TelemetryAttribute.FgaClientResponseModelId,
+    TelemetryAttribute.FgaClientModelCacheResult,
  
     // These metrics are not included by default because they are usually less useful
     // TelemetryAttribute.UrlScheme,
@@ -99,6 +100,7 @@ export class TelemetryConfiguration implements TelemetryConfig {
     TelemetryAttribute.HttpServerRequestDuration,
     TelemetryAttribute.FgaClientUser,
     TelemetryAttribute.FgaClientRequestBatchCheckSize,
+    TelemetryAttribute.FgaClientModelCacheResult,
   ]);
 
   /**
@@ -116,6 +118,10 @@ export class TelemetryConfiguration implements TelemetryConfig {
         [TelemetryMetric.HistogramQueryDuration]: {attributes: TelemetryConfiguration.defaultAttributes},
         // HistogramHttpRequestDuration is disabled by default
         [TelemetryMetric.HistogramHttpRequestDuration]: undefined,
+        [TelemetryMetric.CounterBatchCheckChecksRequested]: {attributes: TelemetryConfiguration.defaultAttributes},
+        [TelemetryMetric.CounterBatchCheckChecksSent]: {attributes: TelemetryConfiguration.defaultAttributes},
+        [TelemetryMetric.CounterBatchCheckMergeFallback]: {attributes: TelemetryConfiguration.defaultAttributes},
+        [TelemetryMetric.CounterModelCacheLookup]: {attributes: TelemetryConfiguration.defaultAttributes},
       };
     } else {
       this.metrics = {
@@ -123,6 +129,10 @@ export class TelemetryConfiguration implements TelemetryConfig {
         [TelemetryMetric.HistogramRequestDuration]: metrics[TelemetryMetric.HistogramRequestDuration] || undefined,
         [TelemetryMetric.HistogramQueryDuration]: metrics[TelemetryMetric.HistogramQueryDuration] || undefined,
         [TelemetryMetric.HistogramHttpRequestDuration]: metrics[TelemetryMetric.HistogramHttpRequestDuration] || undefined,
+        [TelemetryMetric.CounterBatchCheckChecksRequested]: metrics[TelemetryMetric.CounterBatchCheckChecksRequested] || undefined,
+        [TelemetryMetric.CounterBatchCheckChecksSent]: metrics[TelemetryMetric.CounterBatchCheckChecksSent] || undefined,
+        [TelemetryMetric.CounterBatchCheckMergeFallback]: metrics[TelemetryMetric.CounterBatchCheckMergeFallback] || undefined,
+        [TelemetryMetric.CounterModelCacheLookup]: metrics[TelemetryMetric.CounterModelCacheLookup] || undefined,
       };
     }
   }
@@ -135,32 +145,13 @@ export class TelemetryConfiguration implements TelemetryConfig {
   public ensureValid(): void {
     const validAttrs = TelemetryConfiguration.validAttributes;
 
-    const counterConfigAttrs = this.metrics?.counterCredentialsRequest?.attributes || new Set<TelemetryAttribute>();
-    counterConfigAttrs.forEach(counterConfigAttr => {
-      if (!validAttrs.has(counterConfigAttr)) {
-        throw new FgaValidationError(`Configuration.telemetry.metrics.counterCredentialsRequest attribute '${counterConfigAttr}' is not a valid attribute`);
-      }
-    });
-
-    const histogramRequestDurationConfigAttrs = this.metrics?.histogramRequestDuration?.attributes || new Set<TelemetryAttribute>();
-    histogramRequestDurationConfigAttrs.forEach(histogramRequestDurationAttr => {
-      if (!validAttrs.has(histogramRequestDurationAttr)) {
-        throw new FgaValidationError(`Configuration.telemetry.metrics.histogramRequestDuration attribute '${histogramRequestDurationAttr}' is not a valid attribute`);
-      }
-    });
-
-    const histogramQueryDurationConfigAttrs = this.metrics?.histogramQueryDuration?.attributes || new Set<TelemetryAttribute>();
-    histogramQueryDurationConfigAttrs.forEach(histogramQueryDurationConfigAttr => {
-      if (!validAttrs.has(histogramQueryDurationConfigAttr)) {
-        throw new FgaValidationError(`Configuration.telemetry.metrics.histogramQueryDuration attribute '${histogramQueryDurationConfigAttr}' is not a valid attribute`);
-      }
-    });
-
-    const histogramHttpRequestDurationConfigAttrs = this.metrics?.histogramHttpRequestDuration?.attributes || new Set<TelemetryAttribute>();
-    histogramHttpRequestDurationConfigAttrs.forEach(histogramHttpRequestDurationAttr => {
-      if (!validAttrs.has(histogramHttpRequestDurationAttr)) {
-        throw new FgaValidationError(`Configuration.telemetry.metrics.histogramHttpRequestDuration attribute '${histogramHttpRequestDurationAttr}' is not a valid attribute`);
-      }
-    });
+    for (const metric of Object.values(TelemetryMetric)) {
+      const configAttrs = this.metrics?.[metric]?.attributes || new Set<TelemetryAttribute>();
+      configAttrs.forEach(configAttr => {
+        if (!validAttrs.has(configAttr)) {
+          throw new FgaValidationError(`Configuration.telemetry.metrics.${metric} attribute '${configAttr}' is not a valid attribute`);
+        }
+      });
+    }
   }
 }
