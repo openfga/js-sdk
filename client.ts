@@ -55,6 +55,18 @@ import {
 import { isWellFormedUlidString } from "./validation";
 import SdkConstants from "./constants";
 import { parseNDJSONStream } from "./streaming";
+import {
+  expand,
+  groupChecks,
+  mergeEquivalentChecksEnabled,
+  readAliases,
+  requireAuthorizationModelId,
+  toBatchCheckItem,
+  toSentItems,
+  validateCorrelationIdFormat,
+} from "./merge-equivalent-checks/merge";
+import { answeredByApi, MergeMetrics } from "./merge-equivalent-checks/metrics";
+import { ModelCache } from "./merge-equivalent-checks/model-cache";
 
 export type UserClientConfigurationParams = UserConfigurationParams & {
   storeId?: string;
@@ -167,6 +179,12 @@ export type ClientBatchCheckRequest = {
 export interface ClientBatchCheckRequestOpts {
     maxParallelRequests?: number;
     maxBatchSize?: number;
+    /**
+     * Send checks that are certain to get the same answer only once, and copy the answer back to each of them.
+     * Needs an authorization model ID, and read access to that model. Off by default; `undefined` and `null`
+     * keep it off, and any other value that isn't a boolean throws a `FgaValidationError`.
+     */
+    mergeEquivalentChecks?: boolean;
 }
 
 
@@ -180,6 +198,11 @@ export type ClientBatchCheckSingleResponse = {
 
 export interface ClientBatchCheckResponse {
   result: ClientBatchCheckSingleResponse[];
+  /**
+   * How many checks were sent to the server. Set only when `mergeEquivalentChecks` is on, also when the checks
+   * were sent unmerged.
+   */
+  checksSent?: number;
 }
 
 export const ClientWriteRequestOnDuplicateWrites = WriteRequestWritesOnDuplicate;
@@ -269,6 +292,9 @@ export class OpenFgaClient extends BaseAPI {
   public authorizationModelId?: string;
   public storeId?: string;
   protected configuration: ClientConfiguration;
+  // Models read by batchCheck's mergeEquivalentChecks option. The read shares this.api's access token.
+  private readonly modelCache = new ModelCache((storeId, authorizationModelId, headers) =>
+    readAliases(this.api, storeId, authorizationModelId, headers));
 
   constructor(configuration: ClientConfiguration | UserClientConfigurationParams, protected axios?: AxiosInstance) {
     super(configuration, axios);
@@ -708,20 +734,39 @@ export class OpenFgaClient extends BaseAPI {
 
 
 
-  private async singleBatchCheck(storeId: string, body: BatchCheckRequest, options: ClientRequestOptsWithConsistency & ClientBatchCheckRequestOpts): Promise<BatchCheckResponse["result"]> {
-    const response = await this.api.batchCheck(storeId, body, options);
-    return response.result;
+  /**
+   * Sends one BatchCheck request. With `metrics`, counts its checks once the FGA API answered, with results or an
+   * HTTP error, so a request that couldn't get a token or reach the server isn't counted.
+   */
+  private async singleBatchCheck(
+    storeId: string,
+    body: BatchCheckRequest,
+    options: ClientRequestOptsWithConsistency & ClientBatchCheckRequestOpts,
+    metrics?: MergeMetrics,
+  ): Promise<BatchCheckResponse["result"]> {
+    try {
+      const response = await this.api.batchCheck(storeId, body, options);
+      metrics?.checksSent(body.checks.length);
+      return response.result;
+    } catch (error) {
+      if (answeredByApi(error)) {
+        metrics?.checksSent(body.checks.length);
+      }
+      throw error;
+    }
   }
 
   /**
    * Sends the checks in requests of at most `maxBatchSize` checks, with at most `maxParallelRequests` in flight.
-   * Returns the results of each request, in the order the requests complete.
+   * Returns the results of each request, in the order the requests complete. After one fails, no more requests
+   * are started.
    */
   private async sendBatchChecks(
     storeId: string,
     authorizationModelId: string | undefined,
     checks: BatchCheckItem[],
     options: ClientRequestOptsWithConsistency & ClientBatchCheckRequestOpts,
+    metrics?: MergeMetrics,
   ): Promise<BatchCheckResponse["result"][]> {
     const {
       maxBatchSize = DEFAULT_MAX_BATCH_SIZE,
@@ -734,12 +779,36 @@ export class OpenFgaClient extends BaseAPI {
         checks: batch,
         authorization_model_id: authorizationModelId,
         consistency: options.consistency,
-      }, options)
+      }, options, metrics)
     );
     for await (const result of responses) {
       results.push(result);
     }
     return results;
+  }
+
+  /**
+   * BatchCheck with `mergeEquivalentChecks` on: sends checks that are certain to get the same answer only once,
+   * and copies the answer back to each of them. The results are in the order of `checks`.
+   */
+  private async mergedBatchCheck(
+    checks: ClientBatchCheckItem[],
+    options: ClientRequestOptsWithConsistency & ClientBatchCheckRequestOpts,
+  ): Promise<ClientBatchCheckResponse> {
+    // Reading the model and sending the checks must use the same store and model.
+    const storeId = this.getStoreId(options)!;
+    const authorizationModelId = requireAuthorizationModelId(this.getAuthorizationModelId(options));
+    validateCorrelationIdFormat(checks);
+    assignCorrelationIds(checks);
+    if (!checks.length) {
+      return { result: [], checksSent: 0 };
+    }
+
+    const metrics = new MergeMetrics(this.configuration.telemetry, storeId, authorizationModelId);
+    const lookup = await this.modelCache.lookup(storeId, authorizationModelId, options.headers);
+    const groups = groupChecks(lookup, checks, metrics);
+    const responses = await this.sendBatchChecks(storeId, authorizationModelId, toSentItems(groups, checks), options, metrics);
+    return { result: expand(checks, groups, responses), checksSent: groups.length };
   }
 
   /**
@@ -752,6 +821,7 @@ export class OpenFgaClient extends BaseAPI {
    * @param {number} [options.maxBatchSize] - Max number of checks to include in a single batch check request. Defaults to `50`.
    * @param {string} [options.authorizationModelId] - Overrides the authorization model id in the configuration.
    * @param {string} [options.consistency] - 
+   * @param {boolean} [options.mergeEquivalentChecks] - Send checks that are certain to get the same answer only once. Requires an authorization model id and read access to that model. Defaults to `false`
    * @param {object} [options.headers] - Custom headers to send alongside the request
    * @param {object} [options.retryParams] - Override the retry parameters for this request
    * @param {number} [options.retryParams.maxRetry] - Override the max number of retries on each API request
@@ -761,23 +831,18 @@ export class OpenFgaClient extends BaseAPI {
     body: ClientBatchCheckRequest,
     options: ClientRequestOptsWithConsistency & ClientBatchCheckRequestOpts = {}
   ): Promise<ClientBatchCheckResponse> {
+    const mergeEquivalentChecks = mergeEquivalentChecksEnabled(options.mergeEquivalentChecks);
     const { headers = {} } = options;
 
     setHeaderIfNotSet(headers, CLIENT_BULK_REQUEST_ID_HEADER, generateRandomIdWithNonUniqueFallback());
 
-    const correlationIdToCheck = assignCorrelationIds(body.checks);
+    if (mergeEquivalentChecks) {
+      // A copy, as the caller can change its array once this call is waiting for the model.
+      return this.mergedBatchCheck([...body.checks], { ...options, headers });
+    }
 
-    // Transform the checks into the BatchCheckItem format
-    const transformed: BatchCheckItem[] = body.checks.map((check) => ({
-      tuple_key: {
-        user: check.user,
-        relation: check.relation,
-        object: check.object,
-      },
-      context: check.context,
-      contextual_tuples: check.contextualTuples,
-      correlation_id: check.correlationId!,
-    }));
+    const correlationIdToCheck = assignCorrelationIds(body.checks);
+    const transformed = body.checks.map((check) => toBatchCheckItem(check));
 
     if (!transformed.length) {
       return { result: [] };
