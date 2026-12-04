@@ -93,7 +93,8 @@ export function groupChecks(lookup: ModelLookup<Aliases>, checks: ClientBatchChe
     groups = resolve(lookup.value, checks, metrics);
   }
 
-  // Counted up front, since the call can fail before sending them. The checks sent are counted per request.
+  // Counted before any request, since a request can fail. A call the model read fails has already thrown, so it
+  // isn't counted. The checks sent are counted per request.
   metrics.checksRequested(checks.length);
   return groups;
 }

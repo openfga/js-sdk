@@ -710,6 +710,10 @@ describe("batchCheck with mergeEquivalentChecks", () => {
         expect(server.sent).toHaveLength(0);
         expect(server.modelReads).toHaveLength(2);
         expect(warn.mock.callCount()).toBe(0);
+        // Only the lookups: calls that fail before sending don't count their checks.
+        expect(counters("fga-client.model_cache.lookup")).toHaveLength(2);
+        expect(counters("fga-client.batch_check.checks_requested")).toHaveLength(0);
+        expect(counters("fga-client.batch_check.checks_sent")).toHaveLength(0);
         expect(counters("fga-client.batch_check.merge_fallback")).toHaveLength(0);
       });
     }
