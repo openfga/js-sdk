@@ -39,7 +39,7 @@ export class TelemetryCounters {
   static batchCheckMergeFallback: TelemetryCounter = {
     name: "fga-client.batch_check.merge_fallback",
     unit: "{call}",
-    description: "The number of batchCheck calls sent unmerged because the authorization model read failed with an error that doesn't fail the call (such as a 429, a 5xx or a timeout), or the checks couldn't be grouped.",
+    description: "The number of batchCheck calls that fell back to sending their checks unmerged because the authorization model read failed with an error that doesn't fail the call (such as a 429, a 5xx or a timeout), or the checks couldn't be grouped.",
   };
 
   static modelCacheLookup: TelemetryCounter = {
