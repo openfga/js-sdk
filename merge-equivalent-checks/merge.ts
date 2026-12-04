@@ -76,8 +76,16 @@ export async function readAliases(
 /**
  * Groups the checks with the model's aliases, or sends each one as is if the model couldn't be read or grouping
  * failed. Throws if the model read error fails the call, before anything is sent.
+ *
+ * `correlationIds` are the checks' IDs, read when they were validated: the caller can change a check while the call
+ * waits, and the IDs sent and reported must be the ones validated.
  */
-export function groupChecks(lookup: ModelLookup<Aliases>, checks: ClientBatchCheckItem[], metrics: MergeMetrics): Group[] {
+export function groupChecks(
+  lookup: ModelLookup<Aliases>,
+  checks: ClientBatchCheckItem[],
+  correlationIds: readonly string[],
+  metrics: MergeMetrics,
+): Group[] {
   metrics.modelCacheLookup(lookup.hit);
 
   let groups: Group[];
@@ -87,10 +95,10 @@ export function groupChecks(lookup: ModelLookup<Aliases>, checks: ClientBatchChe
     if (modelReadFailsCall(lookup.error)) {
       throw callError(lookup.error);
     }
-    groups = unmerged(checks);
+    groups = unmerged(checks, correlationIds);
     metrics.fallback(statusOf(lookup.error));
   } else {
-    groups = resolve(lookup.value, checks, metrics);
+    groups = resolve(lookup.value, checks, correlationIds, metrics);
   }
 
   // Counted before any request, since a request can fail. A call the model read fails has already thrown, so it
@@ -101,21 +109,23 @@ export function groupChecks(lookup: ModelLookup<Aliases>, checks: ClientBatchChe
 
 /**
  * The checks to send: one per group, built from its first check, with the group's relation and correlation ID.
- * A check sent as is goes out exactly as written.
+ * A check sent as is goes out exactly as written, with the ID it was validated with.
  */
 export function toSentItems(groups: Group[], checks: ClientBatchCheckItem[]): BatchCheckItem[] {
   return groups.map((group) => {
     const first = checks[group.members[0]];
-    return group.asIs ? toBatchCheckItem(first) : toBatchCheckItem(first, group.relation, group.correlationId);
+    return toBatchCheckItem(first, group.asIs ? first.relation : group.relation, group.correlationId);
   });
 }
 
 /**
- * Copies each group's result to every check in it, in the order of `checks`. A group without a result gives each
- * of its checks an error, never "not allowed". Results with unknown correlation IDs are ignored.
+ * Copies each group's result to every check in it, in the order of `checks`, with the check's ID from
+ * `correlationIds`. A group without a result gives each of its checks an error, never "not allowed". Results with
+ * unknown correlation IDs are ignored.
  */
 export function expand(
   checks: ClientBatchCheckItem[],
+  correlationIds: readonly string[],
   groups: Group[],
   responses: ({ [key: string]: BatchCheckSingleResult } | undefined)[],
 ): ClientBatchCheckSingleResponse[] {
@@ -126,11 +136,10 @@ export function expand(
   for (const group of groups) {
     const result = results.get(group.correlationId);
     for (const index of group.members) {
-      const check = checks[index];
       expanded[index] = {
         allowed: result?.allowed || false,
-        request: check,
-        correlationId: check.correlationId!,
+        request: checks[index],
+        correlationId: correlationIds[index],
         error: result ? result.error : { message: `No result returned for correlation_id (${group.correlationId})` },
       };
     }
@@ -160,12 +169,12 @@ export function toBatchCheckItem(
 }
 
 /**
- * The Resolve input for a check. Context and contextual tuples are passed as they are, so they're compared as the
- * server would get them.
+ * The Resolve input for a check, with its validated ID. Context and contextual tuples are passed as they are, so
+ * they're compared as the server would get them.
  */
-export function toCheck(check: ClientBatchCheckItem): Check {
+export function toCheck(check: ClientBatchCheckItem, correlationId: string): Check {
   return {
-    correlationId: check.correlationId!,
+    correlationId,
     user: check.user,
     relation: check.relation,
     object: check.object,
@@ -216,34 +225,45 @@ function isDataPropertyOrMissing(value: object, key: string): boolean {
 /**
  * One group per check, sent as is.
  */
-export function unmerged(checks: ClientBatchCheckItem[]): Group[] {
-  return checks.map(asIsGroup);
+export function unmerged(checks: ClientBatchCheckItem[], correlationIds: readonly string[]): Group[] {
+  return checks.map((check, index) => asIsGroup(check, index, correlationIds[index]));
 }
 
-function resolve(aliases: Aliases, checks: ClientBatchCheckItem[], metrics: MergeMetrics): Group[] {
+function resolve(
+  aliases: Aliases,
+  checks: ClientBatchCheckItem[],
+  correlationIds: readonly string[],
+  metrics: MergeMetrics,
+): Group[] {
   try {
     const asIs = checks.map((check) => !checkSentAsCompared(check));
     // Checks sent as is still go to Resolve, so a merged group's ID never matches theirs. Only their ID is read.
-    const groups = aliases.resolve(checks.map((check, index) => asIs[index] ? idOnly(check) : toCheck(check)));
-    return asIs.includes(true) ? sendAsIs(groups, checks, asIs) : groups;
+    const groups = aliases.resolve(checks.map((check, index) =>
+      asIs[index] ? idOnly(correlationIds[index]) : toCheck(check, correlationIds[index])));
+    return asIs.includes(true) ? sendAsIs(groups, checks, correlationIds, asIs) : groups;
   } catch (error) {
     // A bug in grouping mustn't break the call.
     console.warn("mergeEquivalentChecks: couldn't group the checks. Sending checks unmerged.", error);
     metrics.fallback();
-    return unmerged(checks);
+    return unmerged(checks, correlationIds);
   }
 }
 
 // A Resolve input that carries only the check's ID. It's sent as is whatever Resolve makes of it.
-function idOnly(check: ClientBatchCheckItem): Check {
-  return { correlationId: check.correlationId!, user: "", relation: "", object: "" };
+function idOnly(correlationId: string): Check {
+  return { correlationId, user: "", relation: "", object: "" };
 }
 
 /**
  * Takes the checks marked `asIs` out of their groups and sends each of them as is. The rest of a group stays
  * merged, and a group left with one check keeps that check's ID. Groups stay in the order of their first check.
  */
-function sendAsIs(groups: Group[], checks: ClientBatchCheckItem[], asIs: boolean[]): Group[] {
+function sendAsIs(
+  groups: Group[],
+  checks: ClientBatchCheckItem[],
+  correlationIds: readonly string[],
+  asIs: boolean[],
+): Group[] {
   const result: Group[] = [];
   for (const group of groups) {
     const kept = group.members.filter((index) => !asIs[index]);
@@ -252,15 +272,15 @@ function sendAsIs(groups: Group[], checks: ClientBatchCheckItem[], asIs: boolean
     } else if (kept.length > 1) {
       result.push({ ...group, members: kept });
     } else if (kept.length === 1) {
-      result.push({ ...group, correlationId: checks[kept[0]].correlationId!, members: kept });
+      result.push({ ...group, correlationId: correlationIds[kept[0]], members: kept });
     }
     for (const index of group.members.filter((member) => asIs[member])) {
-      result.push(asIsGroup(checks[index], index));
+      result.push(asIsGroup(checks[index], index, correlationIds[index]));
     }
   }
   return result.sort((a, b) => a.members[0] - b.members[0]);
 }
 
-function asIsGroup(check: ClientBatchCheckItem, index: number): Group {
-  return { correlationId: check.correlationId!, relation: check.relation, members: [index], asIs: true };
+function asIsGroup(check: ClientBatchCheckItem, index: number, correlationId: string): Group {
+  return { correlationId, relation: check.relation, members: [index], asIs: true };
 }

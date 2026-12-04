@@ -68,6 +68,11 @@ function apiError<T>(ErrorType: new (err: AxiosError) => T, status: number, data
   } as unknown as AxiosError);
 }
 
+// The checks' IDs, as batchCheck reads them before it waits for anything.
+function ids(items: ClientBatchCheckItem[]): string[] {
+  return items.map((item) => item.correlationId!);
+}
+
 function recordedMetrics() {
   const telemetry = new TelemetryConfiguration();
   const counter = mock.method(telemetry.recorder, "counter", () => undefined as never);
@@ -154,7 +159,7 @@ describe("toCheck", () => {
       contextualTuples: { tuple_keys: tupleKeys },
     };
 
-    const check = toCheck(item);
+    const check = toCheck(item, item.correlationId!);
 
     expect(check).toEqual({
       correlationId: "a",
@@ -171,8 +176,8 @@ describe("toCheck", () => {
   it("keeps no contextual tuples apart from an empty list", () => {
     const item = checks()[0];
 
-    expect(toCheck(item).contextualTuples).toBeUndefined();
-    expect(toCheck({ ...item, contextualTuples: { tuple_keys: [] } }).contextualTuples).toEqual([]);
+    expect(toCheck(item, item.correlationId!).contextualTuples).toBeUndefined();
+    expect(toCheck({ ...item, contextualTuples: { tuple_keys: [] } }, item.correlationId!).contextualTuples).toEqual([]);
   });
 });
 
@@ -212,7 +217,7 @@ describe("expand", () => {
       { correlationId: "d", relation: "editor", members: [3], asIs: false },
     ];
 
-    const result = expand(items, groups, [
+    const result = expand(items, ids(items), groups, [
       { d: { allowed: false } },
       { "merged-1": { allowed: true }, b: { allowed: false, error: { message: "boom" } } },
     ]);
@@ -231,10 +236,10 @@ describe("expand", () => {
     items[0].correlationId = "constructor";
     const groups: Group[] = [
       { correlationId: "merged-1", relation: "viewer", members: [1, 2], asIs: false },
-      ...unmerged(items).filter((group) => [0, 3].includes(group.members[0])),
+      ...unmerged(items, ids(items)).filter((group) => [0, 3].includes(group.members[0])),
     ];
 
-    const result = expand(items, groups, [{ d: { allowed: true }, unknown: { allowed: true } }, undefined]);
+    const result = expand(items, ids(items), groups, [{ d: { allowed: true }, unknown: { allowed: true } }, undefined]);
 
     expect(result.map((r) => [r.correlationId, r.allowed, r.error?.message])).toEqual([
       ["constructor", false, "No result returned for correlation_id (constructor)"],
@@ -359,7 +364,7 @@ describe("groupChecks", () => {
       { correlationId: "d", relation: "editor", members: [3], asIs: false },
     ];
 
-    const result = groupChecks({ value: aliasesResolvingTo(() => groups), hit: true }, checks(), metrics);
+    const result = groupChecks({ value: aliasesResolvingTo(() => groups), hit: true }, checks(), ids(checks()), metrics);
 
     expect(result).toBe(groups);
     const attributes = {
@@ -380,9 +385,9 @@ describe("groupChecks", () => {
     const { metrics, recorded } = recordedMetrics();
     const items = checks();
 
-    const result = groupChecks({ error: apiError(FgaApiRateLimitExceededError, 429), hit: false }, items, metrics);
+    const result = groupChecks({ error: apiError(FgaApiRateLimitExceededError, 429), hit: false }, items, ids(items), metrics);
 
-    expect(result).toEqual(unmerged(items));
+    expect(result).toEqual(unmerged(items, ids(items)));
     expect(recorded().map((metric) => [metric.name, metric.value, metric.attributes[TelemetryAttribute.HttpResponseStatusCode]])).toEqual([
       ["fga-client.model_cache.lookup", 1, undefined],
       ["fga-client.batch_check.merge_fallback", 1, 429],
@@ -398,7 +403,7 @@ describe("groupChecks", () => {
 
       let error: unknown;
       try {
-        groupChecks({ error: lookupError, hit: false }, checks(), metrics);
+        groupChecks({ error: lookupError, hit: false }, checks(), ids(checks()), metrics);
       } catch (err) {
         error = err;
       }
@@ -416,9 +421,9 @@ describe("groupChecks", () => {
       throw new Error("boom");
     });
 
-    const result = groupChecks({ value: aliases, hit: false }, items, metrics);
+    const result = groupChecks({ value: aliases, hit: false }, items, ids(items), metrics);
 
-    expect(result).toEqual(unmerged(items));
+    expect(result).toEqual(unmerged(items, ids(items)));
     expect(warn.mock.callCount()).toBe(1);
     expect(warn.mock.calls[0].arguments[0]).toBe("mergeEquivalentChecks: couldn't group the checks. Sending checks unmerged.");
     const fallback = recorded().find((metric) => metric.name === "fga-client.batch_check.merge_fallback");
@@ -432,7 +437,7 @@ describe("groupChecks", () => {
     const telemetry = new TelemetryConfiguration({});
     const counter = mock.method(telemetry.recorder, "counter", () => undefined as never);
 
-    groupChecks({ error: apiError(FgaApiRateLimitExceededError, 429), hit: false }, checks(), new MergeMetrics(telemetry, STORE_ID, MODEL_ID));
+    groupChecks({ error: apiError(FgaApiRateLimitExceededError, 429), hit: false }, checks(), ids(checks()), new MergeMetrics(telemetry, STORE_ID, MODEL_ID));
 
     expect(counter.mock.callCount()).toBe(0);
   });
@@ -450,7 +455,7 @@ describe("groupChecks", () => {
         const items = withTuples(checks());
         items[2].contextualTuples = contextualTuples;
 
-        const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, metrics);
+        const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, ids(items), metrics);
 
         expect(getterCalls()).toBe(0);
         expect(groups).toEqual([
@@ -473,7 +478,7 @@ describe("groupChecks", () => {
         { correlationId: "merged-2", relation: "viewer", members: [2], asIs: false },
       ]);
 
-      const groups = groupChecks({ value: aliases, hit: true }, items, metrics);
+      const groups = groupChecks({ value: aliases, hit: true }, items, ids(items), metrics);
 
       expect(groups).toEqual([
         { correlationId: "a", relation: "viewer", members: [0], asIs: false },
@@ -490,7 +495,7 @@ describe("groupChecks", () => {
         { correlationId: "merged-1", relation: "viewer", members: [0, 1, 2], asIs: false },
       ]);
 
-      const groups = groupChecks({ value: aliases, hit: true }, items, metrics);
+      const groups = groupChecks({ value: aliases, hit: true }, items, ids(items), metrics);
 
       expect(groups).toEqual([
         { correlationId: "merged-1", relation: "viewer", members: [0, 2], asIs: false },
@@ -505,7 +510,7 @@ describe("groupChecks", () => {
       const items = withTuples(checks());
       items[3] = { ...items[3], correlationId: "merged-1", contextualTuples: new TupleKeys(tupleKeys) };
 
-      const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, metrics);
+      const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, ids(items), metrics);
 
       expect(groups.map((group) => [group.correlationId, group.members])).toEqual([["merged-2", [0, 1, 2]], ["merged-1", [3]]]);
     });
@@ -523,7 +528,7 @@ describe("groupChecks", () => {
         { ...a, correlationId: "d" },
       ];
 
-      const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, metrics);
+      const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, ids(items), metrics);
 
       expect(groups.map((group) => [group.correlationId, group.relation, group.members])).toEqual([
         ["a", "viewer", [0]],
@@ -551,7 +556,7 @@ describe("groupChecks", () => {
       });
       items[2] = { ...items[2], contextualTuples: { tuple_keys: throwing } };
 
-      const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, metrics);
+      const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, ids(items), metrics);
 
       expect(groups.map((group) => [group.correlationId, group.members, group.asIs])).toEqual([
         ["merged-1", [0, 1], false],
@@ -565,7 +570,7 @@ describe("groupChecks", () => {
       const contextualTuples = { tuple_keys: [{ ...tuple, condition: { name: 5 as unknown as string } }] };
       const items: ClientBatchCheckItem[] = checks().slice(0, 2).map((item) => ({ ...item, context: undefined, contextualTuples }));
 
-      const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, metrics);
+      const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, ids(items), metrics);
 
       expect(groups.map((group) => [group.correlationId, group.relation, group.members, group.asIs])).toEqual([
         ["a", "viewer", [0], false],
@@ -581,7 +586,7 @@ describe("groupChecks", () => {
         const items: ClientBatchCheckItem[] = checks().map((item) => ({ ...item, context: undefined }));
         items[1] = check;
 
-        const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, metrics);
+        const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, ids(items), metrics);
 
         expect(groups.map((group) => [group.correlationId, group.members, group.asIs])).toEqual([
           ["merged-1", [0, 2], false],
