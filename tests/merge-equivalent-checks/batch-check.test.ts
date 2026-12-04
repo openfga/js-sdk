@@ -890,6 +890,43 @@ describe("batchCheck with mergeEquivalentChecks", () => {
       expect(response.result.map((r) => [r.correlationId, r.allowed])).toEqual([["a", true], ["b", true], ["c", true], ["d", false]]);
     });
 
+    for (const moment of ["the model read", "the send"] as const) {
+      it(`keep the IDs that were validated and sent when the caller changes them during ${moment}`, async () => {
+        const { client } = newClient();
+        const items = checks();
+        const changeIds = () => {
+          items[0].correlationId = "changed";
+          // A repeat of another check's ID.
+          items[3].correlationId = "b";
+        };
+        if (moment === "the model read") {
+          server.modelReply = () => {
+            changeIds();
+            return [200, { authorization_model: MODEL }];
+          };
+        } else {
+          server.batchCheckReply = (request) => {
+            changeIds();
+            return [200, {
+              result: Object.fromEntries(request.checks.map((item) =>
+                [item.correlation_id, { allowed: item.tuple_key.relation === "viewer" }])),
+            }];
+          };
+        }
+
+        const response = await merged(client, items);
+
+        expect(server.sentChecks).toEqual(MERGED);
+        expect(response.result.map((r) => [r.correlationId, r.allowed])).toEqual([
+          ["a", true],
+          ["b", true],
+          ["c", true],
+          ["d", false],
+        ]);
+        expect(response.result[3].request).toBe(items[3]);
+      });
+    }
+
     it("keep the request of each check", async () => {
       const { client } = newClient();
       const items = checks();

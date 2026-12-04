@@ -77,6 +77,7 @@ describe("equivalent-checks cases", () => {
       const groups = groupChecks(
         { value: new Aliases(testCase.model), hit: true },
         items,
+        items.map((item) => item.correlationId!),
         new MergeMetrics(telemetry, "store", "model"),
       );
       const sent = toSentItems(groups, items);
