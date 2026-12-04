@@ -539,6 +539,53 @@ describe("groupChecks", () => {
     });
   });
 
+  describe("with a context that looks like an empty object but isn't one", () => {
+    // Checks a, b and c are all the viewer relation. b gets `context`, before or after a, and a and c get an empty
+    // context, which still merges.
+    function withContext(context: object, first: boolean): ClientBatchCheckItem[] {
+      const [a, b, c] = checks();
+      const odd = { ...b, context };
+      const empty = [{ ...a, context: {} }, { ...c, context: {} }];
+      return first ? [odd, ...empty] : [empty[0], odd, empty[1]];
+    }
+
+    function grouped(items: ClientBatchCheckItem[]): [string, number[], boolean][] {
+      const { metrics } = recordedMetrics();
+      const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, ids(items), metrics);
+      return groups.map((group) => [group.correlationId, group.members, group.asIs]);
+    }
+
+    const unmergedOdd = (first: boolean): [string, number[], boolean][] =>
+      first ? [["b", [0], false], ["merged-1", [1, 2], false]] : [["merged-1", [0, 2], false], ["b", [1], false]];
+
+    for (const [name, prototype] of [["a null prototype", null], ["Object.prototype", Object.prototype]] as const) {
+      for (const first of [false, true]) {
+        it(`doesn't merge a boxed BigInt with ${name} with {}, ${first ? "before" : "after"} it`, () => {
+          // It has no members and Object.prototype.toString shows "[object Object]", but the request can't send it.
+          const box: object = Object.setPrototypeOf(Object(1n), prototype);
+          expect(() => JSON.stringify({ context: box })).toThrow(TypeError);
+
+          expect(grouped(withContext(box, first))).toEqual(unmergedOdd(first));
+        });
+      }
+    }
+
+    for (const first of [false, true]) {
+      it(`doesn't merge a context with a Symbol.toStringTag getter with {}, ${first ? "before" : "after"} it, and never calls the getter`, () => {
+        let calls = 0;
+        const tagged = Object.defineProperty({}, Symbol.toStringTag, {
+          get: () => {
+            calls++;
+            return "Object";
+          },
+        });
+
+        expect(grouped(withContext(tagged, first))).toEqual(unmergedOdd(first));
+        expect(calls).toBe(0);
+      });
+    }
+  });
+
   describe("with contextual tuples Resolve can't read or compare", () => {
     const tuple = { user: "user:anne", relation: "editor", object: "document:2" };
 
