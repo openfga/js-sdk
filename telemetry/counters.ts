@@ -27,7 +27,7 @@ export class TelemetryCounters {
   static batchCheckChecksRequested: TelemetryCounter = {
     name: "fga-client.batch_check.checks_requested",
     unit: "{check}",
-    description: "The number of checks passed to batchCheck with mergeEquivalentChecks on.",
+    description: "The number of checks passed to batchCheck with mergeEquivalentChecks on, in calls that go on to send them. A call that fails before sending, for example because the model doesn't exist, isn't counted.",
   };
 
   static batchCheckChecksSent: TelemetryCounter = {

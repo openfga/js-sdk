@@ -16,7 +16,7 @@ In cases when metrics events are sent, they will not be viewable outside of infr
 | `fga-client.query.duration`        | Histogram | Yes                | The amount of time the FGA server took to process the request                   |
 | `fga-client.http_request.duration` | Histogram | No                 | The time for a single HTTP request to complete (including retries)              |
 |` fga-client.credentials.request`   | Counter   | Yes                | The total number of times a new token was requested when using ClientCredentials|
-| `fga-client.batch_check.checks_requested` | Counter | Yes | Checks passed to `batchCheck` with `mergeEquivalentChecks` on |
+| `fga-client.batch_check.checks_requested` | Counter | Yes | Checks passed to `batchCheck` with `mergeEquivalentChecks` on, in calls that go on to send them |
 | `fga-client.batch_check.checks_sent` | Counter | Yes | Checks actually sent by `batchCheck` with `mergeEquivalentChecks` on, counted when the FGA API answers each request, with results or an error |
 | `fga-client.batch_check.merge_fallback` | Counter | Yes | `batchCheck` calls sent unmerged because the model read failed with an error that doesn't fail the call (such as a 429, a 5xx or a timeout), or the checks couldn't be grouped. Has the `http.response.status_code` of the failed read, when there is one |
 | `fga-client.model_cache.lookup` | Counter | Yes | Authorization model cache lookups by `mergeEquivalentChecks`, one per `batchCheck` call, with a `hit` or `miss` result. Calls that wait for the same model read each count a miss, so there can be more misses than reads |
