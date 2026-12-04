@@ -273,6 +273,25 @@ function unclearContextualTuples(tupleKeys: TupleKey[] = []): [string, Contextua
   ];
 }
 
+// [v, v], where each v is [v, v] and so on `times` levels down to true: lists that share their items, so a small
+// value holds 2^times trues. The lists count the reads of their items in reads.count, and throw after 10 million, so
+// a walk that doesn't stop fails the test instead of hanging it.
+function sharedLists(times: number, reads: { count: number }): unknown {
+  let value: unknown = true;
+  for (let level = 0; level < times; level++) {
+    value = new Proxy([value, value], {
+      getOwnPropertyDescriptor(target, key) {
+        reads.count++;
+        if (reads.count > 10_000_000) {
+          throw new Error("read 10 million values");
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      },
+    });
+  }
+  return value;
+}
+
 class CheckItem {
   constructor(public user: string, public relation: string, public object: string, public correlationId: string) {}
 }
@@ -489,6 +508,29 @@ describe("groupChecks", () => {
       const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, metrics);
 
       expect(groups.map((group) => [group.correlationId, group.members])).toEqual([["merged-2", [0, 1, 2]], ["merged-1", [3]]]);
+    });
+  });
+
+  describe("with a context too big to compare", () => {
+    it("doesn't merge two identical contexts that hold 2^50 values through shared lists, and stops early", () => {
+      const { metrics } = recordedMetrics();
+      const reads = { count: 0 };
+      const [a, b, c] = checks().map((item) => ({ ...item, context: undefined }));
+      const items: ClientBatchCheckItem[] = [
+        { ...a, context: { x: sharedLists(50, reads) } },
+        { ...b, context: { x: sharedLists(50, reads) } },
+        c,
+        { ...a, correlationId: "d" },
+      ];
+
+      const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, metrics);
+
+      expect(groups.map((group) => [group.correlationId, group.relation, group.members])).toEqual([
+        ["a", "viewer", [0]],
+        ["b", "viewer", [1]],
+        ["merged-1", "viewer", [2, 3]],
+      ]);
+      expect(reads.count).toBeLessThan(1_000_000);
     });
   });
 
