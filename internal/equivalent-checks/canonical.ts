@@ -30,7 +30,7 @@ class CantCompare extends Error {}
  */
 export function comparisonKey(check: Check): string | undefined {
   try {
-    return JSON.stringify([contextKey(check.context), contextualTuplesKey(check.contextualTuples)]);
+    return JSON.stringify([contextKey(data(check, "context")), contextualTuplesKey(data(check, "contextualTuples"))]);
   } catch {
     // A value that can't be compared, or a proxy that threw while it was read.
     return undefined;
@@ -130,6 +130,8 @@ function canonicalList(value: unknown, depth: number, visits: Visits): string {
     throw new CantCompare();
   }
 
+  checkRoom(visits, value.length);
+
   // Not map, which skips holes. A hole reads as undefined here, so like undefined it can't be
   // compared (JSON.stringify sends both as null).
   const items: string[] = [];
@@ -145,11 +147,20 @@ function canonicalObject(value: unknown, depth: number, visits: Visits): string 
     throw new CantCompare();
   }
 
-  const entries = Object.keys(value)
-    .sort()
-    .map((key) => `${JSON.stringify(key)}:${canonical(data(value, key), depth + 1, visits)}`);
+  const keys = Object.keys(value);
+  checkRoom(visits, keys.length);
+  const entries = keys.sort().map((key) => `${JSON.stringify(key)}:${canonical(data(value, key), depth + 1, visits)}`);
 
   return `{${entries.join(",")}}`;
+}
+
+// Each member of an object or list is at least one more value, so one with more members than the
+// values left can't be compared either way. Checking first skips sorting a million keys, or reading
+// members, only to give up at the limit; the count is the same as without it.
+function checkRoom(visits: Visits, members: number): void {
+  if (members > MAX_VALUES - visits.count) {
+    throw new CantCompare();
+  }
 }
 
 // Reads a property without calling a getter. A getter could return one value here and another
