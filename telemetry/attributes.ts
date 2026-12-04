@@ -21,6 +21,7 @@ export enum TelemetryAttribute {
   FgaClientUser = "fga-client.user",
   HttpClientRequestDuration = "http.client.request.duration",
   FgaClientRequestBatchCheckSize = "fga-client.request.batch_check_size",
+  FgaClientModelCacheResult = "fga-client.model_cache.result",
   HttpHost = "http.host",
   HttpRequestMethod = "http.request.method",
   HttpRequestResendCount = "http.request.resend_count",
