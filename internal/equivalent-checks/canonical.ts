@@ -4,6 +4,18 @@ import type { Check } from "./types";
 // Values nested deeper than this can't be compared, so comparing them can't run out of stack.
 const MAX_DEPTH = 100;
 
+// A context holding more values than this can't be compared. Objects and lists can be shared, so a
+// small context can hold 2^50 values ([v, v] fifty times over), and walking it would never end.
+// Each JSON value counts once, of any type: the context itself, and every object member's value and
+// list item at any depth. Keys don't count, and a shared value counts each time it appears, so the
+// count is the size of the context's JSON. Same as maxValues in pkg/go/equivalentchecks.
+const MAX_VALUES = 100000;
+
+// How many values of one context the walk has seen.
+interface Visits {
+  count: number;
+}
+
 // No context, contextual tuples or condition. Every other key starts with "{" or "[".
 const MISSING = "-";
 
@@ -30,7 +42,8 @@ function contextKey(context: unknown): string {
     return MISSING;
   }
 
-  return canonicalObject(context, 0);
+  // The context itself is the first value.
+  return canonicalObject(context, 0, { count: 1 });
 }
 
 function contextualTuplesKey(tuples: unknown): string {
@@ -78,8 +91,9 @@ function conditionKey(condition: unknown): string {
  * The value as JSON with object keys sorted and -0 kept, so it's equal only for values the server
  * sees as equal. Numbers compare as doubles: 1 and 1.0 are the same number in JavaScript.
  */
-function canonical(value: unknown, depth: number): string {
-  if (depth > MAX_DEPTH) {
+function canonical(value: unknown, depth: number, visits: Visits): string {
+  visits.count++;
+  if (depth > MAX_DEPTH || visits.count > MAX_VALUES) {
     throw new CantCompare();
   }
 
@@ -95,7 +109,7 @@ function canonical(value: unknown, depth: number): string {
     case "string":
       return JSON.stringify(value);
     case "object":
-      return Array.isArray(value) ? canonicalList(value, depth) : canonicalObject(value, depth);
+      return Array.isArray(value) ? canonicalList(value, depth, visits) : canonicalObject(value, depth, visits);
     default:
       // undefined, bigint, symbol or function
       throw new CantCompare();
@@ -111,7 +125,7 @@ function canonicalNumber(value: number): string {
   return Object.is(value, -0) ? "-0" : String(value);
 }
 
-function canonicalList(value: unknown, depth: number): string {
+function canonicalList(value: unknown, depth: number, visits: Visits): string {
   if (!isPlainList(value)) {
     throw new CantCompare();
   }
@@ -120,20 +134,20 @@ function canonicalList(value: unknown, depth: number): string {
   // compared (JSON.stringify sends both as null).
   const items: string[] = [];
   for (let index = 0; index < value.length; index++) {
-    items.push(canonical(data(value, String(index)), depth + 1));
+    items.push(canonical(data(value, String(index)), depth + 1, visits));
   }
 
   return `[${items.join(",")}]`;
 }
 
-function canonicalObject(value: unknown, depth: number): string {
+function canonicalObject(value: unknown, depth: number, visits: Visits): string {
   if (!isPlainObject(value)) {
     throw new CantCompare();
   }
 
   const entries = Object.keys(value)
     .sort()
-    .map((key) => `${JSON.stringify(key)}:${canonical(data(value, key), depth + 1)}`);
+    .map((key) => `${JSON.stringify(key)}:${canonical(data(value, key), depth + 1, visits)}`);
 
   return `{${entries.join(",")}}`;
 }
