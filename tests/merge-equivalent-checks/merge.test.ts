@@ -463,6 +463,24 @@ describe("groupChecks", () => {
       ]);
     });
 
+    it("takes a check sent as is out of a merged group, and the rest of the group stays merged", () => {
+      const { metrics } = recordedMetrics();
+      const items = withTuples(checks().slice(0, 3));
+      items[1].contextualTuples = { ...items[1].contextualTuples!, toJSON: () => ({}) } as ContextualTupleKeys;
+      const aliases = aliasesResolvingTo(() => [
+        { correlationId: "merged-1", relation: "viewer", members: [0, 1, 2], asIs: false },
+      ]);
+
+      const groups = groupChecks({ value: aliases, hit: true }, items, metrics);
+
+      expect(groups).toEqual([
+        { correlationId: "merged-1", relation: "viewer", members: [0, 2], asIs: false },
+        { correlationId: "b", relation: "can_view", members: [1], asIs: true },
+      ]);
+      // The merged check is built from a, not from the check sent as is.
+      expect(toSentItems(groups, items)[0].contextual_tuples).toBe(items[0].contextualTuples);
+    });
+
     it("never gives a merged group the ID of a check sent as is", () => {
       const { metrics } = recordedMetrics();
       const items = withTuples(checks());
@@ -471,6 +489,46 @@ describe("groupChecks", () => {
       const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, metrics);
 
       expect(groups.map((group) => [group.correlationId, group.members])).toEqual([["merged-2", [0, 1, 2]], ["merged-1", [3]]]);
+    });
+  });
+
+  describe("with contextual tuples Resolve can't read or compare", () => {
+    const tuple = { user: "user:anne", relation: "editor", object: "document:2" };
+
+    it("sends a check as is when reading its contextual tuples throws, and still merges the others", () => {
+      const { metrics } = recordedMetrics();
+      const items: ClientBatchCheckItem[] = checks().map((item) => ({
+        ...item,
+        context: undefined,
+        contextualTuples: { tuple_keys: [tuple] },
+      }));
+      const throwing = new Proxy([tuple], {
+        getPrototypeOf() {
+          throw new Error("boom");
+        },
+      });
+      items[2] = { ...items[2], contextualTuples: { tuple_keys: throwing } };
+
+      const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, metrics);
+
+      expect(groups.map((group) => [group.correlationId, group.members, group.asIs])).toEqual([
+        ["merged-1", [0, 1], false],
+        ["c", [2], true],
+        ["d", [3], false],
+      ]);
+    });
+
+    it("doesn't merge checks whose contextual tuple has a condition name that isn't a string", () => {
+      const { metrics } = recordedMetrics();
+      const contextualTuples = { tuple_keys: [{ ...tuple, condition: { name: 5 as unknown as string } }] };
+      const items: ClientBatchCheckItem[] = checks().slice(0, 2).map((item) => ({ ...item, context: undefined, contextualTuples }));
+
+      const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, metrics);
+
+      expect(groups.map((group) => [group.correlationId, group.relation, group.members, group.asIs])).toEqual([
+        ["a", "viewer", [0], false],
+        ["b", "viewer", [1], false],
+      ]);
     });
   });
 
