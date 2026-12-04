@@ -25,8 +25,9 @@ const MISSING_MODEL_OR_STORE_CODES: ReadonlySet<string> = new Set<string>([
 export class TokenRequestError extends Error {
   name = "TokenRequestError";
 
+  // The message is never shown: the call fails with `error` itself.
   constructor(public readonly error: unknown) {
-    super(error instanceof Error ? error.message : String(error));
+    super("Couldn't get an access token to read the authorization model");
   }
 }
 
