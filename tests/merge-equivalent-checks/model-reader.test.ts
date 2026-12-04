@@ -7,6 +7,7 @@ import {
   modelReadTimeout,
   readAuthorizationModel,
   TokenRequestError,
+  warnModelReadFailed,
 } from "../../merge-equivalent-checks/model-reader";
 import {
   AuthorizationModel,
@@ -177,6 +178,23 @@ describe("readAuthorizationModel", () => {
       expect(tokenRequests.count).toBe(name === "a 401" ? 1 : 4);
     });
   }
+});
+
+describe("warnModelReadFailed", () => {
+  afterEach(() => {
+    mock.restoreAll();
+  });
+
+  it("names the status of a failed read, or else its error, even one that isn't an Error", () => {
+    const warn = mock.method(console, "warn", () => undefined);
+
+    warnModelReadFailed(new FgaError("socket hang up"), STORE_ID, MODEL_ID);
+    warnModelReadFailed("socket hang up", STORE_ID, MODEL_ID);
+
+    const message = `mergeEquivalentChecks: couldn't read authorization model ${MODEL_ID} in store ${STORE_ID} ` +
+      "(error: socket hang up). Sending checks unmerged.";
+    expect(warn.mock.calls.map((call) => call.arguments[0])).toEqual([message, message]);
+  });
 });
 
 describe("modelReadTimeout", () => {
