@@ -34,9 +34,10 @@ export class Aliases {
    * The result is deterministic: the same model and checks, in the same order, give the same
    * groups and IDs. Groups are in the order of their first check. Resolve doesn't change the
    * checks, and doesn't throw because of a context value it can't compare: that check is just not
-   * merged. It never calls getters or toJSON. Context and contextual tuples that aren't plain
-   * objects and arrays of data properties aren't merged, since what's sent could differ from
-   * what was compared.
+   * merged. It never calls a getter or toJSON in a check's context or contextual tuples, or for the
+   * check's context and contextualTuples fields. Context and contextual tuples that aren't plain
+   * objects and arrays of data properties aren't merged, since what's sent could differ from what
+   * was compared.
    *
    * @param checks - The checks passed to BatchCheck, with unique correlation IDs.
    * @returns One group per check to send.
@@ -107,7 +108,7 @@ export class Aliases {
     // The server's answer can depend on which of these tuples it reads first.
     // https://github.com/openfga/openfga/pull/3410 makes the server reject copies with different
     // conditions, but servers without it still accept them.
-    if (tuplesSentAsIs(check.contextualTuples)) {
+    if (tuplesSentAsIs(check)) {
       return undefined;
     }
 
@@ -181,17 +182,20 @@ function buildGroups(checks: readonly Check[], finals: readonly (string | undefi
 }
 
 /**
- * Returns whether a check with these contextual tuples must be sent as is: they repeat a user,
+ * Returns whether a check must be sent as is because of its contextual tuples: they repeat a user,
  * relation and object, whatever their conditions, or they might not be sent the way they look
  * here. That's anything but a plain list of plain tuples with plain conditions, as a getter,
  * toJSON or class could change what's sent, even into repeated tuples.
  */
-function tuplesSentAsIs(tuples: unknown): boolean {
-  if (tuples === undefined || tuples === null) {
-    return false;
-  }
-
+function tuplesSentAsIs(check: Check): boolean {
   try {
+    // Read without calling a getter, which could throw or return something else when it's sent.
+    // A getter is NOT_DATA, which isn't a list.
+    const tuples = readData(check, "contextualTuples");
+    if (tuples === undefined || tuples === null) {
+      return false;
+    }
+
     const keys = tupleKeys(tuples);
     return keys === undefined || new Set(keys).size !== keys.length;
   } catch {
