@@ -1,0 +1,147 @@
+import { describe, it } from "node:test";
+
+import { MAX_MODELS, ModelCache, ModelLookup } from "../../merge-equivalent-checks/model-cache";
+import { expect } from "../helpers/expect";
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function valueOf<T>(lookup: ModelLookup<T>): T | undefined {
+  return "value" in lookup ? lookup.value : undefined;
+}
+
+function errorOf<T>(lookup: ModelLookup<T>): unknown {
+  return "error" in lookup ? lookup.error : undefined;
+}
+
+describe("ModelCache", () => {
+  it("shares one read between parallel lookups, and later lookups hit", async () => {
+    const release = deferred<string>();
+    let reads = 0;
+    const cache = new ModelCache(() => {
+      reads++;
+      return release.promise;
+    });
+
+    const lookups = [cache.lookup("store", "model"), cache.lookup("store", "model"), cache.lookup("store", "model")];
+    release.resolve("aliases");
+    const results = await Promise.all(lookups);
+
+    expect(reads).toBe(1);
+    expect(results).toEqual([
+      { value: "aliases", hit: false },
+      { value: "aliases", hit: false },
+      { value: "aliases", hit: false },
+    ]);
+    expect(await cache.lookup("store", "model")).toEqual({ value: "aliases", hit: true });
+    expect(reads).toBe(1);
+  });
+
+  it("gives every waiting lookup the read's error, and doesn't keep it", async () => {
+    const error = new Error("rate limited");
+    let reads = 0;
+    const cache = new ModelCache<string>(async () => {
+      reads++;
+      throw error;
+    });
+
+    const [first, second] = await Promise.all([cache.lookup("store", "model"), cache.lookup("store", "model")]);
+    const third = await cache.lookup("store", "model");
+
+    expect(errorOf(first)).toBe(error);
+    expect(errorOf(second)).toBe(error);
+    expect(errorOf(third)).toBe(error);
+    expect(third.hit).toBe(false);
+    expect(reads).toBe(2);
+  });
+
+  it("reads again after a reader that throws before returning a promise", async () => {
+    let reads = 0;
+    const cache = new ModelCache<string>(() => {
+      reads++;
+      if (reads === 1) {
+        throw new Error("forbidden");
+      }
+      return Promise.resolve("aliases");
+    });
+
+    const first = await cache.lookup("store", "model");
+    const second = await cache.lookup("store", "model");
+
+    expect(errorOf(first)).toBeInstanceOf(Error);
+    expect(valueOf(second)).toBe("aliases");
+    expect(reads).toBe(2);
+  });
+
+  it("sends the shared read with the headers of the lookup that started it", async () => {
+    const headers: (Record<string, string> | undefined)[] = [];
+    const cache = new ModelCache(async (_store, _model, requestHeaders) => {
+      headers.push(requestHeaders);
+      return "aliases";
+    });
+
+    await Promise.all([
+      cache.lookup("store", "model", { "X-Call": "first" }),
+      cache.lookup("store", "model", { "X-Call": "second" }),
+    ]);
+
+    expect(headers).toEqual([{ "X-Call": "first" }]);
+  });
+
+  it("drops the least recently used model", async () => {
+    const cache = new ModelCache(async (store, model) => `${store}/${model}`, 2);
+
+    await cache.lookup("a", "1");
+    await cache.lookup("b", "1");
+    expect((await cache.lookup("a", "1")).hit).toBe(true);
+    await cache.lookup("c", "1");
+
+    expect((await cache.lookup("a", "1")).hit).toBe(true);
+    expect((await cache.lookup("c", "1")).hit).toBe(true);
+    expect((await cache.lookup("b", "1")).hit).toBe(false);
+  });
+
+  it(`keeps ${MAX_MODELS} models by default`, async () => {
+    const cache = new ModelCache(async (store, model) => `${store}/${model}`);
+
+    for (let index = 0; index <= MAX_MODELS; index++) {
+      await cache.lookup("store", `${index}`);
+    }
+
+    expect((await cache.lookup("store", "1")).hit).toBe(true);
+    expect((await cache.lookup("store", `${MAX_MODELS}`)).hit).toBe(true);
+    expect((await cache.lookup("store", "0")).hit).toBe(false);
+  });
+
+  it("keys on both the store and the model", async () => {
+    const reads: string[][] = [];
+    const failing = new Set(["c/1"]);
+    const cache = new ModelCache(async (store, model) => {
+      reads.push([store, model]);
+      if (failing.has(`${store}/${model}`)) {
+        throw new Error("rate limited");
+      }
+      return `${store}/${model}`;
+    });
+
+    expect(valueOf(await cache.lookup("a", "1"))).toBe("a/1");
+    expect(valueOf(await cache.lookup("b", "1"))).toBe("b/1");
+    expect(valueOf(await cache.lookup("a", "2"))).toBe("a/2");
+    expect((await cache.lookup("a", "1")).hit).toBe(true);
+    expect((await cache.lookup("b", "1")).hit).toBe(true);
+    expect((await cache.lookup("a", "2")).hit).toBe(true);
+    expect(reads).toEqual([["a", "1"], ["b", "1"], ["a", "2"]]);
+
+    expect(errorOf(await cache.lookup("c", "1"))).toBeInstanceOf(Error);
+    expect(valueOf(await cache.lookup("d", "1"))).toBe("d/1");
+    expect(valueOf(await cache.lookup("c", "2"))).toBe("c/2");
+    expect(reads.slice(3)).toEqual([["c", "1"], ["d", "1"], ["c", "2"]]);
+  });
+});
