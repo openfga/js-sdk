@@ -1,5 +1,5 @@
 import { comparisonKey } from "./canonical";
-import { passesThrough, readModel, type Relations } from "./model";
+import { reaches, readModel, type Relations } from "./model";
 import { isPlainList, isPlainObject, NOT_DATA, readData } from "./plain";
 import type { AuthorizationModelLike, Check, Group } from "./types";
 
@@ -87,7 +87,7 @@ export class Aliases {
     }
 
     const resolved = relations.get(relation);
-    if (resolved === null || resolved === undefined) {
+    if (resolved === undefined || resolved.final === undefined) {
       return undefined;
     }
 
@@ -100,7 +100,7 @@ export class Aliases {
       userRelation !== undefined &&
       userType === objectType &&
       userId === objectId &&
-      passesThrough(resolved, relations.get(userRelation))
+      reaches(relations, relation, userRelation)
     ) {
       return undefined;
     }

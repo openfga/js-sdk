@@ -1,41 +1,28 @@
 import type { AuthorizationModelLike } from "./types";
 
-/**
- * Where a relation ends after following its aliases.
- *
- * The relations that end at the same final relation form a tree, with each relation under the one
- * it aliases. A depth-first walk of the tree gives each relation a `start` when the walk reaches
- * it, and an `end` when the walk has finished everything under it. So the relations under a
- * relation, and only those, have a `start` in its [start, end).
- *
- * For example, with `define owner: [user]`, `define writer: owner`, `define admin: owner` and
- * `define member: writer`, the walk gives:
- *
- *     owner          [0, 4)
- *         admin      [1, 2)
- *         writer     [2, 4)
- *             member [3, 4)
- *
- * Following member's aliases reaches writer, because 2 <= 3 < 4, and owner, because 0 <= 3 < 4.
- * It doesn't reach admin, because 3 isn't in [1, 2).
- */
-export interface ResolvedRelation {
-  readonly final: string;
-  readonly start: number;
-  readonly end: number;
+/** One relation of a type. */
+export interface Relation {
+  /** The relation it aliases, or undefined if it isn't an alias. */
+  readonly aliasOf: string | undefined;
+  /** Where its chain of aliases ends, or undefined if the chain loops or points to a missing relation. */
+  readonly final: string | undefined;
 }
 
-/**
- * The relations of a type: where each ends, or null if its chain points to a missing relation or
- * loops.
- */
-export type Relations = ReadonlyMap<string, ResolvedRelation | null>;
+/** The relations of a type, by name. */
+export type Relations = ReadonlyMap<string, Relation>;
 
 /**
- * Returns whether following `relation`'s aliases reaches `other`.
+ * Returns whether following the aliases of `from`, `from` included, reaches `target`. The walk ends
+ * because `from` must have a final relation.
  */
-export function passesThrough(relation: ResolvedRelation, other: ResolvedRelation | null | undefined): boolean {
-  return other !== null && other !== undefined && other.start <= relation.start && relation.start < other.end;
+export function reaches(relations: Relations, from: string, target: string): boolean {
+  for (let name: string | undefined = from; name !== undefined; name = relations.get(name)?.aliasOf) {
+    if (name === target) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 /**
@@ -73,70 +60,53 @@ export function readModel(model: AuthorizationModelLike): Map<string, Relations>
 }
 
 /**
- * Follows the aliases of every relation of a type.
- *
- * Each relation that isn't an alias is a final relation. A depth-first walk of its tree of aliases
- * numbers every relation in it, as described in {@link ResolvedRelation}. A chain that points to a
- * missing relation or loops never reaches a final relation, so its relations aren't in any tree
- * and stay null.
- *
- * Each relation is visited at most twice and nothing recurses, so a long chain can't make this
- * slow or run out of stack.
+ * Works out the final relation of every relation of a type. Each relation is followed once and
+ * nothing recurses, so a long chain can't make this slow.
  */
-function resolveAliases(
-  rewrites: Readonly<Record<string, unknown>>,
-  path: string,
-): Map<string, ResolvedRelation | null> {
+function resolveAliases(rewrites: Readonly<Record<string, unknown>>, path: string): Map<string, Relation> {
   const targets = new Map<string, string | undefined>();
   // Object.keys, not Object.entries, which is newer than ES2015.
   for (const relation of Object.keys(rewrites)) {
     targets.set(relation, aliasTarget(rewrites[relation], `${path}[${JSON.stringify(relation)}]`));
   }
 
-  const aliasedBy = new Map<string, string[]>();
-  const resolved = new Map<string, ResolvedRelation | null>();
-  for (const [relation, target] of targets) {
-    resolved.set(relation, null);
-    if (target !== undefined) {
-      const aliases = aliasedBy.get(target);
-      if (aliases === undefined) {
-        aliasedBy.set(target, [relation]);
-      } else {
-        aliases.push(relation);
+  // A relation gets its entry once its chain is followed, so one with an entry is done.
+  const relations = new Map<string, Relation>();
+  const onChain = new Set<string>();
+  for (const name of targets.keys()) {
+    const chain: string[] = [];
+    let final: string | undefined;
+
+    for (let current = name; ; ) {
+      if (!targets.has(current) || onChain.has(current)) {
+        // A missing relation or a loop: the chain has no final relation.
+        break;
       }
+
+      const done = relations.get(current);
+      if (done !== undefined) {
+        final = done.final;
+        break;
+      }
+
+      chain.push(current);
+      onChain.add(current);
+
+      const target = targets.get(current);
+      if (target === undefined) {
+        final = current;
+        break;
+      }
+      current = target;
+    }
+
+    for (const link of chain) {
+      relations.set(link, { aliasOf: targets.get(link), final });
+      onChain.delete(link);
     }
   }
 
-  // Walk each tree depth-first from its final relation to set each relation's [start, end). A
-  // relation stays on the stack until everything under it is done, so it's seen twice: first to
-  // set its start, then its end. A relation aliases only one relation, so no walk reaches a
-  // relation twice.
-  const starts = new Map<string, number>();
-  let position = 0;
-  for (const [final, target] of targets) {
-    if (target !== undefined) {
-      continue;
-    }
-
-    const stack = [final];
-    while (stack.length > 0) {
-      const relation = stack[stack.length - 1];
-      const start = starts.get(relation);
-      if (start !== undefined) {
-        // Everything under it is done.
-        stack.pop();
-        resolved.set(relation, { final, start, end: position });
-      } else {
-        starts.set(relation, position);
-        position++;
-        for (const alias of aliasedBy.get(relation) ?? []) {
-          stack.push(alias);
-        }
-      }
-    }
-  }
-
-  return resolved;
+  return relations;
 }
 
 /**
