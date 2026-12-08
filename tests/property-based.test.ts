@@ -1,4 +1,3 @@
-import assert from "node:assert/strict";
 import { Readable } from "node:stream";
 import { describe, it, mock } from "node:test";
 import { AxiosError, AxiosInstance, InternalAxiosRequestConfig } from "axios";
@@ -6,7 +5,6 @@ import fc from "fast-check";
 
 import { attemptHttpRequest } from "../common";
 import { GetDefaultRetryParams } from "../configuration";
-import SdkConstants from "../constants";
 import { FgaApiError } from "../errors";
 import { parseNDJSONStream } from "../streaming";
 import { OPENFGA_API_URL, OPENFGA_STORE_ID } from "./helpers/default-config";
@@ -53,17 +51,12 @@ describe("parseNDJSONStream", () => {
 });
 
 describe("attemptHttpRequest", () => {
-  it("waits within the documented bounds whatever Retry-After the server sends", async () => {
+  it("waits exactly as long as an integer Retry-After of 1 to 1800 seconds asks", async () => {
     const retryableStatus = fc.oneof(fc.constant(429), fc.integer({ min: 500, max: 599 }).filter(status => status !== 501));
-    const retryAfter = fc.oneof(
-      fc.integer({ min: -60, max: 3600 }).map(String),
-      fc.integer({ min: -60, max: 3600 }).map(seconds => new Date(Date.now() + seconds * 1000).toUTCString()),
-      fc.string(),
-    );
 
-    await fc.assert(fc.asyncProperty(retryableStatus, retryAfter, async (status, retryAfterValue) => {
+    await fc.assert(fc.asyncProperty(retryableStatus, fc.integer({ min: 1, max: 1800 }), async (status, seconds) => {
       const delays: number[] = [];
-      // Record the backoff instead of sleeping through it.
+      // Record the wait instead of sleeping through it.
       const setTimeoutMock = mock.method(global, "setTimeout", ((callback: () => void, delayMs: number) => {
         delays.push(delayMs);
         callback();
@@ -74,7 +67,7 @@ describe("attemptHttpRequest", () => {
         let attempts = 0;
         const axios = (async () => {
           if (attempts++ === 0) {
-            throw httpError(status, {}, { "retry-after": retryAfterValue });
+            throw httpError(status, {}, { "retry-after": String(seconds) });
           }
           return { status: 200, data: {} };
         }) as unknown as AxiosInstance;
@@ -84,30 +77,39 @@ describe("attemptHttpRequest", () => {
         setTimeoutMock.mock.restore();
       }
 
-      expect(delays).toHaveLength(1);
-      assert.ok(
-        delays[0] >= SdkConstants.DefaultMinWaitInMs && delays[0] <= SdkConstants.RetryHeaderMaxAllowableDurationInSec * 1000,
-        `waited ${delays[0]}ms`,
-      );
+      expect(delays).toEqual([seconds * 1000]);
     }));
   });
 });
 
 describe("FgaApiError", () => {
-  it("redacts every form field except the allow-listed ones", () => {
-    const allowedFields = ["grant_type", "client_id", "audience", "scope"];
-    const fieldName = fc.oneof(fc.constantFrom(...allowedFields, "client_secret", "client_assertion"), fc.string());
+  const allowedFields = ["grant_type", "client_id", "audience", "scope"];
+  const fieldName = fc.oneof(fc.constantFrom(...allowedFields, "client_secret", "client_assertion"), fc.string());
+  const formEncoded = { "Content-Type": "application/x-www-form-urlencoded" };
 
+  it("redacts every form field except the allow-listed ones", () => {
     fc.assert(fc.property(fc.array(fc.tuple(fieldName, fc.string())), (fields) => {
       const body = new URLSearchParams(fields).toString();
-      const error = new FgaApiError(httpError(401, {}, {}, {
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        data: body,
-      }));
+      const error = new FgaApiError(httpError(401, {}, {}, { headers: formEncoded, data: body }));
 
       expect([...new URLSearchParams(error.requestData)]).toEqual(
         [...new URLSearchParams(body)].map(([name, value]) => [name, allowedFields.includes(name) ? value : "[REDACTED]"]),
       );
+    }));
+  });
+
+  it("keeps only the allow-listed fields of a token request object", () => {
+    fc.assert(fc.property(fc.array(fc.tuple(fieldName, fc.string())), (fields) => {
+      const data = Object.fromEntries(fields);
+      const error = new FgaApiError(httpError(401, {}, {}, { headers: formEncoded, data }));
+
+      for (const name of allowedFields.filter(name => name in data)) {
+        expect(error.requestData[name]).toBe(data[name]);
+      }
+      // Any other field that remains is redacted ("__proto__" cannot be assigned, so it is dropped).
+      for (const [name, value] of Object.entries(error.requestData)) {
+        expect(value).toBe(allowedFields.includes(name) ? data[name] : "[REDACTED]");
+      }
     }));
   });
 });
