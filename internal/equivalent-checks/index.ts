@@ -5,15 +5,9 @@
  *
  * The rules are the RFC's (openfga/rfcs#40):
  * https://github.com/openfga/rfcs/blob/main/20261106-sdk-batch-check-merge-equivalent-checks.md
- * They match pkg/go/equivalentchecks, and tests/data/equivalent-checks-cases.json pins both.
+ * They match pkg/go/utils/equivalentchecks, and tests/data/equivalent-checks-cases.json pins both.
  *
- * Experimental: this API may change in any release, including a minor one. The SDKs copy this
- * folder rather than import the `equivalentChecks` export, so it can change to fit them.
- *
- * Keep this folder self-contained: import only files in it, and no packages, Node or DOM APIs,
- * nothing newer than ES2015. openfga/js-sdk copies the folder at a pinned commit, because depending
- * on @openfga/syntax-transformer would add antlr4, ajv and yaml to every SDK install.
- * tests/equivalent-checks-self-contained.test.ts checks this.
+ * openfga/js-sdk copies this folder at a pinned commit, so import only files in this folder.
  */
 export { Aliases } from "./aliases";
 export type { AuthorizationModelLike, Check, Condition, Group, Tuple } from "./types";

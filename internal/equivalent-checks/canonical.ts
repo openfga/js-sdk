@@ -8,7 +8,7 @@ const MAX_DEPTH = 100;
 // small context can hold 2^50 values ([v, v] fifty times over), and walking it would never end.
 // Each JSON value counts once, of any type: the context itself, and every object member's value and
 // list item at any depth. Keys don't count, and a shared value counts each time it appears, so the
-// count is the size of the context's JSON. Same as maxValues in pkg/go/equivalentchecks.
+// count is the size of the context's JSON. Same as maxValues in pkg/go/utils/equivalentchecks.
 const MAX_VALUES = 100000;
 
 // How many values of one context the walk has seen.

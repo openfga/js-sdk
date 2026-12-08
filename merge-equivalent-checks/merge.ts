@@ -2,7 +2,7 @@ import type { OpenFgaApi } from "../api";
 import type { BatchCheckItem, BatchCheckSingleResult } from "../apiModel";
 import type { ClientBatchCheckItem, ClientBatchCheckSingleResponse } from "../client";
 import { FgaValidationError } from "../errors";
-// Resolve, which groups the checks: a pinned copy of openfga/language's pkg/js/equivalent-checks (see its README).
+// Resolve, which groups the checks: a pinned copy of openfga/language's pkg/js/util/equivalent-checks (see its README).
 import { Aliases, Check, Group } from "../internal/equivalent-checks";
 import { MergeMetrics } from "./metrics";
 import type { ModelLookup } from "./model-cache";

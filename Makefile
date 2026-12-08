@@ -5,9 +5,9 @@
 # openfga/language commit to copy the shared equivalent-checks cases from
 LANGUAGE_REF ?= 86e53d9b3aa45b7aa56d79c1b38745f5f0a524fe
 
-# openfga/language commit to copy pkg/js/equivalent-checks from. It's a pinned copy, not a dependency, because
+# openfga/language commit to copy pkg/js/util/equivalent-checks from. It's a pinned copy, not a dependency, because
 # @openfga/syntax-transformer, the package it's in, would bring antlr4, ajv and yaml into every install.
-EQUIVALENT_CHECKS_REF ?= d76dde3f12eb01ec553817c4a3a62f4dc0e2f36a
+EQUIVALENT_CHECKS_REF ?= c9b70680dd9c8df1e21c4089b0f2d272764b7241
 EQUIVALENT_CHECKS_DIR := internal/equivalent-checks
 EQUIVALENT_CHECKS_CASES := tests/data/equivalent-checks-cases.json
 
@@ -24,7 +24,7 @@ help:
 	@echo "  make all             - Install, build, lint, check and test"
 	@echo "  make update-equivalent-checks-cases   - Copy the shared equivalent-checks cases from openfga/language (LANGUAGE_REF=<commit>)"
 	@echo "  make check-equivalent-checks-cases    - Check the copied cases match openfga/language at LANGUAGE_REF"
-	@echo "  make update-equivalent-checks-copy    - Copy pkg/js/equivalent-checks from openfga/language (EQUIVALENT_CHECKS_REF=<commit>)"
+	@echo "  make update-equivalent-checks-copy    - Copy pkg/js/util/equivalent-checks from openfga/language (EQUIVALENT_CHECKS_REF=<commit>)"
 	@echo "  make check-equivalent-checks-copy     - Check the copy matches openfga/language at EQUIVALENT_CHECKS_REF"
 
 # Install dependencies
@@ -71,7 +71,7 @@ update-equivalent-checks-cases:
 check-equivalent-checks-cases:
 	curl -fsSL https://raw.githubusercontent.com/openfga/language/$(LANGUAGE_REF)/tests/data/equivalent-checks-cases.json | diff -q - $(EQUIVALENT_CHECKS_CASES)
 
-# Copy pkg/js/equivalent-checks from openfga/language into internal/equivalent-checks
+# Copy pkg/js/util/equivalent-checks from openfga/language into internal/equivalent-checks
 # Usage: make update-equivalent-checks-copy EQUIVALENT_CHECKS_REF=<commit>
 update-equivalent-checks-copy:
 	@tmp=$$(mktemp -d) && trap 'rm -rf "$$tmp"' EXIT && \
@@ -85,9 +85,9 @@ check-equivalent-checks-copy:
 	$(call extract-equivalent-checks,$$tmp) && \
 	diff -r -x README.md "$$tmp" $(EQUIVALENT_CHECKS_DIR)
 
-# Extracts pkg/js/equivalent-checks at EQUIVALENT_CHECKS_REF into the directory $(1). Its tests are in pkg/js/tests.
+# Extracts pkg/js/util/equivalent-checks at EQUIVALENT_CHECKS_REF into the directory $(1). Its tests are in pkg/js/tests.
 define extract-equivalent-checks
 curl -fsSL https://codeload.github.com/openfga/language/tar.gz/$(EQUIVALENT_CHECKS_REF) | \
-	tar -xz -C "$(1)" --strip-components=4 \
-	"language-$(EQUIVALENT_CHECKS_REF)/pkg/js/equivalent-checks"
+	tar -xz -C "$(1)" --strip-components=5 \
+	"language-$(EQUIVALENT_CHECKS_REF)/pkg/js/util/equivalent-checks"
 endef
