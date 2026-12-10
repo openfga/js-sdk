@@ -3,6 +3,9 @@ import { reaches, readModel, type Relations } from "./model";
 import { isPlainList, isPlainObject, NOT_DATA, readData } from "./plain";
 import type { AuthorizationModelLike, Check, Group } from "./types";
 
+/** The most contextual tuples the server accepts on a check. A check with more is sent as is. */
+const MAX_CONTEXTUAL_TUPLES = 100;
+
 /**
  * Where every relation in an authorization model ends after following its aliases. Create it once
  * per model and keep it: {@link Aliases.resolve} only looks relations up.
@@ -182,9 +185,9 @@ function buildGroups(checks: readonly Check[], finals: readonly (string | undefi
 }
 
 /**
- * Returns whether a check must be sent as is because of its contextual tuples: they repeat a user,
- * relation and object, whatever their conditions, or they might not be sent the way they look
- * here. That's anything but a plain list of plain tuples with plain conditions, as a getter,
+ * Returns whether a check must be sent as is because of its contextual tuples: there are more than
+ * the server accepts, they repeat a user, relation and object, whatever their conditions, or they
+ * might not be sent the way they look here. That's anything but a plain list of plain tuples with plain conditions, as a getter,
  * toJSON or class could change what's sent, even into repeated tuples.
  */
 function tuplesSentAsIs(check: Check): boolean {
@@ -197,7 +200,7 @@ function tuplesSentAsIs(check: Check): boolean {
     }
 
     const keys = tupleKeys(tuples);
-    return keys === undefined || new Set(keys).size !== keys.length;
+    return keys === undefined || keys.length > MAX_CONTEXTUAL_TUPLES || new Set(keys).size !== keys.length;
   } catch {
     // A proxy that threw while it was read.
     return true;
