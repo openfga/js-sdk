@@ -3,6 +3,7 @@ import { Readable } from "node:stream";
 import { afterEach, before, describe, it, mock } from "node:test";
 
 import {
+  BatchCheckRequest,
   ClientWriteStatus,
   CredentialsMethod,
   FgaApiError,
@@ -1496,6 +1497,41 @@ describe("OpenFGA Client", () => {
 
         expect(resp2?.error?.input_error).toBe(ErrorCode.RelationNotFound);
         expect(resp2?.error?.message).toBe("relation not found");
+      });
+
+      it("should send every batch to the store and model the call started with", async () => {
+        // A client of its own, since this test changes its store and model IDs.
+        const client = new OpenFgaClient({ ...baseConfig, credentials: { method: CredentialsMethod.None } });
+        const sent: { path: string; authorizationModelId?: string }[] = [];
+        nock(defaultConfiguration.getBasePath())
+          .post(/\/stores\/[^/]+\/batch-check$/)
+          .times(3)
+          .reply(async (request: Request) => {
+            const body = await request.json() as BatchCheckRequest;
+            sent.push({ path: new URL(request.url).pathname, authorizationModelId: body.authorization_model_id });
+            // Changed while the call is still sending: the later batches must not pick this up.
+            client.storeId = "01HVMMBCMGZNT3SED4Z17ECXCA";
+            client.authorizationModelId = "01GXSA8YR785C4FYS3C0RTG7B1";
+            return [200, { result: Object.fromEntries(body.checks.map((check) => [check.correlation_id, { allowed: true }])) }];
+          });
+
+        const response = await client.batchCheck({
+          checks: ["1", "2", "3"].map((id) => ({
+            user: "user:81684243-9356-4421-8fbf-a4f8d36aa31b",
+            relation: "viewer",
+            object: `document:${id}`,
+            correlationId: `cor-${id}`,
+          })),
+        }, {
+          maxBatchSize: 1,
+          maxParallelRequests: 1,
+        });
+
+        expect(response.result).toHaveLength(3);
+        expect(sent).toEqual(Array.from({ length: 3 }, () => ({
+          path: `/stores/${baseConfig.storeId}/batch-check`,
+          authorizationModelId: baseConfig.authorizationModelId,
+        })));
       });
 
       it("should throw an error if auth fails", async () => {
