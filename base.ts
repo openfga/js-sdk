@@ -5,7 +5,7 @@ import * as https from "https";
 import { Configuration, UserConfigurationParams } from "./configuration";
 import { Credentials } from "./credentials";
 
-const DEFAULT_CONNECTION_TIMEOUT_IN_MS = 10000;
+export const DEFAULT_CONNECTION_TIMEOUT_IN_MS = 10000;
 
 /**
  *

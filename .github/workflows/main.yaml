@@ -51,6 +51,12 @@ jobs:
       - name: Run tests
         run: npm test
 
+      - name: Check the equivalent-checks copy and cases
+        if: matrix.node-version == env.TARGET_NODE_VERSION
+        run: |
+          make check-equivalent-checks-copy
+          make check-equivalent-checks-cases
+
       - name: Upload coverage to Codecov
         if: matrix.node-version == env.TARGET_NODE_VERSION
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
