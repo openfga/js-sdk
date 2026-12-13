@@ -1754,6 +1754,36 @@ describe("OpenFGA Client", () => {
         expect(results).toEqual(objects);
       });
 
+      it("should retry on a network error with the default retry config", async () => {
+        const objects = ["document:1"];
+
+        const fgaClientWithDefaultRetry = new OpenFgaClient({
+          ...baseConfig,
+          credentials: { method: CredentialsMethod.None },
+        });
+
+        // First attempt fails with a socket hang up
+        const failedScope = nock(defaultConfiguration.getBasePath())
+          .post(`/stores/${baseConfig.storeId}/streamed-list-objects`)
+          .times(1)
+          .replyWithError(Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }));
+
+        // Second attempt succeeds
+        nocks.streamedListObjects(baseConfig.storeId!, objects);
+
+        const results: string[] = [];
+        for await (const response of fgaClientWithDefaultRetry.streamedListObjects({
+          user: "user:anne",
+          relation: "owner",
+          type: "document",
+        })) {
+          results.push(response.object);
+        }
+
+        expect(failedScope.isDone()).toBe(true);
+        expect(results).toEqual(objects);
+      });
+
       it("should support consistency preference", async () => {
         const objects = ["document:1"];
         nocks.streamedListObjects(baseConfig.storeId!, objects);
