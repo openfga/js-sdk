@@ -72,36 +72,15 @@ describe("Credentials", () => {
     });
 
     test("should send the scopes with a private key JWT client assertion", async () => {
-      let params: URLSearchParams | undefined;
-      nock("https://issuer.fga.example")
-        .post("/oauth/token", (body: string) => {
-          params = new URLSearchParams(body);
-          return true;
-        })
-        .reply(200, {
-          access_token: "test-token",
-          expires_in: 300,
-        });
+      const params = await tokenRequestParams({
+        clientSecret: undefined,
+        clientAssertionSigningKey: OPENFGA_CLIENT_ASSERTION_SIGNING_KEY,
+        scopes: "read",
+      });
 
-      const credentials = new Credentials(
-        {
-          method: CredentialsMethod.ClientCredentials,
-          config: {
-            apiTokenIssuer: "https://issuer.fga.example/oauth/token",
-            clientId: OPENFGA_CLIENT_ID,
-            clientAssertionSigningKey: OPENFGA_CLIENT_ASSERTION_SIGNING_KEY,
-            scopes: "read",
-          },
-        } as AuthCredentialsConfig,
-        undefined,
-        mockTelemetryConfig,
-      );
-
-      await credentials.getAccessTokenHeader();
-
-      expect(params!.get("scope")).toBe("read");
-      expect(params!.has("audience")).toBe(false);
-      expect(params!.has("client_assertion")).toBe(true);
+      expect(params.get("scope")).toBe("read");
+      expect(params.has("audience")).toBe(false);
+      expect(params.has("client_assertion")).toBe(true);
     });
 
     test("should use default scheme and token endpoint path when apiTokenIssuer has no scheme and no path", async () => {

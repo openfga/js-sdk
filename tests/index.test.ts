@@ -171,21 +171,6 @@ describe("OpenFGA SDK", function () {
           })
       ).toThrow("config.clientSecret or config.clientAssertionSigningKey");
 
-
-      expect(
-        () =>
-          new OpenFgaApi({
-            ...baseConfig,
-            credentials: {
-              method: CredentialsMethod.ClientCredentials,
-              config: {
-                ...(baseConfig.credentials as any)!.config,
-                apiAudience: undefined!
-              }
-            } as Configuration["credentials"]
-          })
-      ).not.toThrow();
-
       expect(
         () =>
           new OpenFgaApi({
@@ -199,6 +184,22 @@ describe("OpenFGA SDK", function () {
             } as Configuration["credentials"]
           })
       ).toThrow("config.apiTokenIssuer");
+    });
+
+    it("should not require apiAudience in client_credentials flow", () => {
+      expect(
+        () =>
+          new OpenFgaApi({
+            ...baseConfig,
+            credentials: {
+              method: CredentialsMethod.ClientCredentials,
+              config: {
+                ...(baseConfig.credentials as any)!.config,
+                apiAudience: undefined!
+              }
+            } as Configuration["credentials"]
+          })
+      ).not.toThrow();
     });
 
     it("should issue a network call to get the token at the first request if client id is provided", async () => {
