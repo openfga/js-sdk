@@ -1721,6 +1721,34 @@ describe("OpenFGA Client", () => {
         expect(results).toEqual(["document:1"]);
       });
 
+      it("should reject when a streamed NDJSON line is malformed", async () => {
+        const ndjsonResponse = [
+          JSON.stringify({ result: { object: "document:1" } }),
+          '{"result":{"object":"document:2"',
+          JSON.stringify({ result: { object: "document:3" } }),
+        ].join("\n") + "\n";
+
+        const scope = nock(defaultConfiguration.getBasePath())
+          .post(`/stores/${baseConfig.storeId}/streamed-list-objects`)
+          .reply(200, () => Readable.from([ndjsonResponse]), {
+            "Content-Type": "application/x-ndjson"
+          });
+
+        const results: string[] = [];
+        await expect(async () => {
+          for await (const response of fgaClient.streamedListObjects({
+            user: "user:anne",
+            relation: "owner",
+            type: "document",
+          })) {
+            results.push(response.object);
+          }
+        }).rejects.toThrow("Malformed NDJSON line");
+
+        expect(results).toEqual(["document:1"]);
+        expect(scope.isDone()).toBe(true);
+      });
+
       it("should handle retry on 429 error", async () => {
         const objects = ["document:1"];
 
