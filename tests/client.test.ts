@@ -4,6 +4,7 @@ import { afterEach, before, describe, it, mock } from "node:test";
 
 import {
   BatchCheckRequest,
+  ClientBatchCheckItem,
   ClientWriteStatus,
   CredentialsMethod,
   FgaApiError,
@@ -1332,8 +1333,8 @@ describe("OpenFGA Client", () => {
     });
 
     describe("BatchCheck", () => {
-      it(" should throw error when correlationIds are duplicated", async () => {
-        expect(
+      it("should throw error when correlationIds are duplicated", async () => {
+        await expect(
           fgaClient.batchCheck({
             checks: [
               {
@@ -1358,6 +1359,106 @@ describe("OpenFGA Client", () => {
           checks: [],
         });
         expect(response.result.length).toBe(0);
+      });
+
+      it("should return empty results for empty checks without a store ID", async () => {
+        const client = new OpenFgaClient({ ...baseConfig, storeId: undefined!, credentials: { method: CredentialsMethod.None } });
+
+        await expect(client.batchCheck({ checks: [] })).resolves.toEqual({ result: [] });
+      });
+
+      it("should report the model ID first when both the store and model IDs are invalid", async () => {
+        const error = await fgaClient
+          .batchCheck(
+            { checks: [{ user: "user:anne", relation: "viewer", object: "document:1", correlationId: "cor-1" }] },
+            { storeId: "bad-store", authorizationModelId: "bad-model" },
+          )
+          .then(() => undefined, (rejection: unknown) => rejection);
+
+        expect(error).toBeInstanceOf(FgaValidationError);
+        expect((error as FgaValidationError).field).toBe("authorizationModelId");
+      });
+
+      it("should give a check without a correlation ID one, and map its result back to it", async () => {
+        let sentId: string | undefined;
+        nock(defaultConfiguration.getBasePath())
+          .post(`/stores/${baseConfig.storeId}/batch-check`)
+          .reply(async (request: Request) => {
+            const body = await request.json() as BatchCheckRequest;
+            sentId = body.checks[0].correlation_id;
+            return [200, { result: { [sentId]: { allowed: true } } }];
+          });
+        const check: ClientBatchCheckItem = { user: "user:anne", relation: "viewer", object: "document:1" };
+
+        const response = await fgaClient.batchCheck({ checks: [check] });
+
+        expect(typeof sentId).toBe("string");
+        expect(check.correlationId).toBe(sentId);
+        expect(response.result).toHaveLength(1);
+        expect(response.result[0].correlationId).toBe(sentId);
+        expect(response.result[0].request).toBe(check);
+        expect(response.result[0].allowed).toBe(true);
+      });
+
+      it("should keep at most maxParallelRequests in flight, and return results as requests complete", async () => {
+        const started: string[] = [];
+        const release = new Map<string, () => void>();
+        let inFlight = 0;
+        let maxInFlight = 0;
+        nock(defaultConfiguration.getBasePath())
+          .post(`/stores/${baseConfig.storeId}/batch-check`)
+          .times(4)
+          .reply(async (request: Request) => {
+            const body = await request.json() as BatchCheckRequest;
+            const id = body.checks[0].correlation_id;
+            started.push(id);
+            inFlight++;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            await new Promise<void>((resolve) => release.set(id, resolve));
+            inFlight--;
+            return [200, { result: { [id]: { allowed: id !== "cor-2" } } }];
+          });
+        // Waits until `count` requests have reached the server. A new request starts only after a finished one has
+        // been taken, so each start also marks the completion before it.
+        const startedCount = async (count: number) => {
+          for (let tries = 0; started.length < count && tries < 1000; tries++) {
+            await new Promise((resolve) => setImmediate(resolve));
+          }
+          expect(started.length).toBe(count);
+        };
+
+        const pending = fgaClient.batchCheck({
+          checks: ["1", "2", "3", "4"].map((id) => ({
+            user: "user:anne",
+            relation: "viewer",
+            object: `document:${id}`,
+            correlationId: `cor-${id}`,
+          })),
+        }, { maxBatchSize: 1, maxParallelRequests: 2 });
+
+        await startedCount(2);
+        expect(started).toEqual(["cor-1", "cor-2"]);
+        // The third batch waits for one of the first two to finish.
+        release.get("cor-2")!();
+        await startedCount(3);
+        expect(started[2]).toBe("cor-3");
+        release.get("cor-3")!();
+        await startedCount(4);
+        release.get("cor-1")!();
+        release.get("cor-4")!();
+
+        const response = await pending;
+        expect(maxInFlight).toBe(2);
+        const results = response.result.map((result) => [result.correlationId, result.request.object, result.allowed]);
+        // cor-2 and cor-3 finished first, in that order, while cor-1 was still in flight.
+        expect(results.slice(0, 2)).toEqual([
+          ["cor-2", "document:2", false],
+          ["cor-3", "document:3", true],
+        ]);
+        expect(results.slice(2).sort()).toEqual([
+          ["cor-1", "document:1", true],
+          ["cor-4", "document:4", true],
+        ]);
       });
       it("should handle single batch successfully", async () => {
         const mockedResponse = {
@@ -1539,17 +1640,15 @@ describe("OpenFGA Client", () => {
           .post(`/stores/${baseConfig.storeId!}/batch-check`)
           .reply(401, {});
 
-        try {
-          await fgaClient.batchCheck({
+        await expect(
+          fgaClient.batchCheck({
             checks: [{
               user: "user:81684243-9356-4421-8fbf-a4f8d36aa31b",
               relation: "can_read",
               object: "document",
             }],
-          });
-        } catch (err) {
-          expect(err).toBeInstanceOf(FgaApiAuthenticationError);
-        }
+          }),
+        ).rejects.toThrow(FgaApiAuthenticationError);
       });
 
       it("should fallback to client's authorization model when unspecified", async () => {
