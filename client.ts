@@ -795,9 +795,10 @@ export class OpenFgaClient extends BaseAPI {
     checks: ClientBatchCheckItem[],
     options: ClientRequestOptsWithConsistency & ClientBatchCheckRequestOpts,
   ): Promise<ClientBatchCheckResponse> {
-    // Reading the model and sending the checks must use the same store and model.
-    const storeId = this.getStoreId(options)!;
+    // Reading the model and sending the checks must use the same store and model. The model ID is read first, as
+    // with the option off, so invalid store and model IDs report the model ID.
     const authorizationModelId = requireAuthorizationModelId(this.getAuthorizationModelId(options));
+    const storeId = this.getStoreId(options)!;
     validateCorrelationIdFormat(checks);
     assignCorrelationIds(checks);
     // Read before anything is awaited, so the IDs sent and reported are the ones just validated, even if the caller

@@ -473,6 +473,17 @@ describe("batchCheck with mergeEquivalentChecks", () => {
       expect(server.modelReads).toHaveLength(0);
     });
 
+    it("reports the model ID first when both the store and model IDs are invalid, as with the option off", async () => {
+      const { client } = newClient();
+
+      const error = await rejection(merged(client, checks(), { storeId: "bad-store", authorizationModelId: "bad-model" }));
+
+      expect(error).toBeInstanceOf(FgaValidationError);
+      expect((error as FgaValidationError).field).toBe("authorizationModelId");
+      expect(server.modelReads).toHaveLength(0);
+      expect(server.sent).toHaveLength(0);
+    });
+
     for (const correlationId of ["has space", "x".repeat(37), "é", "a\n"]) {
       it(`rejects the correlation ID ${JSON.stringify(correlationId)}`, async () => {
         const { client } = newClient();
