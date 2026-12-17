@@ -783,12 +783,14 @@ export class OpenFgaClient extends BaseAPI {
       return { result: [] };
     }
 
-    const batchResponses = await this.sendBatchChecks(
-      this.getStoreId(options)!,
-      this.getAuthorizationModelId(options),
-      transformed,
-      { ...options, headers },
-    );
+    // The model ID is read first, as before, so invalid store and model IDs report the model ID.
+    const authorizationModelId = this.getAuthorizationModelId(options);
+    const storeId = this.getStoreId(options)!;
+
+    const batchResponses = await this.sendBatchChecks(storeId, authorizationModelId, transformed, {
+      ...options,
+      headers,
+    });
 
     // Associate the results with their correlation IDs
     const results: ClientBatchCheckSingleResponse[] = [];
