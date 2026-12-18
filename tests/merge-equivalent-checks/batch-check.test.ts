@@ -918,6 +918,20 @@ describe("batchCheck with mergeEquivalentChecks", () => {
       });
     }
 
+    it("recovers within the model read when the token request fails once, as with the option off", async () => {
+      skipRetryWaits();
+      const client = newClientWithToken();
+      server.tokenReply = () => (server.tokenRequests === 1 ? [500, {}] : [200, { access_token: "token", expires_in: 3600 }]);
+
+      const response = await merged(client);
+
+      expect(server.tokenRequests).toBe(2);
+      expect(server.modelReads).toHaveLength(1);
+      expect(server.modelReads[0].headers.get("authorization")).toBe("Bearer token");
+      expect(server.sentChecks).toEqual(MERGED);
+      expect(response.checksSent).toBe(2);
+    });
+
     it("works again on the next call", async () => {
       const client = newClientWithToken();
       server.tokenReply = () => [429, {}];
