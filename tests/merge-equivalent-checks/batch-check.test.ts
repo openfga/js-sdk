@@ -625,6 +625,23 @@ describe("batchCheck with mergeEquivalentChecks", () => {
       expect(Object.keys(headers).sort()).toEqual(["X-Custom", BULK_REQUEST_ID_HEADER]);
     });
 
+    it("doesn't share a read between calls with different Authorization headers", async () => {
+      const { client } = newClient();
+      server.modelReply = () => {
+        const { headers } = server.modelReads[server.modelReads.length - 1];
+        return headers.get("authorization") === "Bearer bad" ? [403, {}] : [200, { authorization_model: MODEL }];
+      };
+
+      // The second call starts while the first one's read is in flight.
+      const bad = rejection(merged(client, checks(), { headers: { Authorization: "Bearer bad" } }));
+      const good = merged(client, checks(), { headers: { authorization: "Bearer good" } });
+
+      expect(await bad).toBeInstanceOf(FgaApiAuthenticationError);
+      expect((await good).checksSent).toBe(2);
+      expect(server.modelReads.map((read) => read.headers.get("authorization"))).toEqual(["Bearer bad", "Bearer good"]);
+      expect(server.sentChecks).toEqual(MERGED);
+    });
+
     it("reads the model and sends the checks to the store the call started with", async () => {
       const { client } = newClient();
       server.modelReply = () => {

@@ -144,4 +144,28 @@ describe("ModelCache", () => {
     expect(valueOf(await cache.lookup("c", "2"))).toBe("c/2");
     expect(reads.slice(3)).toEqual([["c", "1"], ["d", "1"], ["c", "2"]]);
   });
+
+  it("shares a read only between lookups with the same Authorization header, in any case", async () => {
+    const forbidden = new Error("forbidden");
+    const reads: (Record<string, string> | undefined)[] = [];
+    const cache = new ModelCache(async (_store, _model, headers) => {
+      reads.push(headers);
+      if (headers?.Authorization === "Bearer bad") {
+        throw forbidden;
+      }
+      return "aliases";
+    });
+
+    const lookups = await Promise.all([
+      cache.lookup("store", "model", { Authorization: "Bearer bad" }),
+      cache.lookup("store", "model", { authorization: "Bearer good" }),
+      cache.lookup("store", "model", { AUTHORIZATION: "Bearer bad" }),
+      cache.lookup("store", "model"),
+      cache.lookup("store", "model", { "X-Other": "1" }),
+    ]);
+
+    expect(reads).toEqual([{ Authorization: "Bearer bad" }, { authorization: "Bearer good" }, undefined]);
+    expect(lookups.map(errorOf)).toEqual([forbidden, undefined, forbidden, undefined, undefined]);
+    expect(lookups.map(valueOf)).toEqual([undefined, "aliases", undefined, "aliases", "aliases"]);
+  });
 });
