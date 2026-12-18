@@ -1,9 +1,13 @@
 import axios from "axios";
+import type { AxiosError } from "axios";
 import nock from "nock";
 import { afterEach, describe, it, mock } from "node:test";
 
 import {
+  DEFAULT_FAILURE_WINDOW_MS,
+  MAX_FAILURE_WINDOW_MS,
   modelReadFailsCall,
+  modelReadFailureWindow,
   modelReadTimeout,
   readAuthorizationModel,
   TokenRequestError,
@@ -248,5 +252,55 @@ describe("modelReadFailsCall", () => {
     expect(modelReadFailsCall(new TokenRequestError(new FgaError("token")))).toBe(true);
     expect(modelReadFailsCall(new Error("boom"))).toBe(false);
     expect(modelReadFailsCall(undefined)).toBe(false);
+  });
+});
+
+describe("modelReadFailureWindow", () => {
+  cleanUpReplies();
+
+  function failedRead(status: number, headers: Record<string, string> = {}, body: object = {}): Promise<unknown> {
+    nock(BASE_PATH).get(MODEL_PATH).reply(status, body, headers);
+    return readError(clientWithoutCredentials());
+  }
+
+  for (const [name, status, headers, window] of [
+    ["a 429 with Retry-After in seconds", 429, { "Retry-After": "5" }, 5_000],
+    ["a 503 with a Retry-After over the cap", 503, { "Retry-After": "600" }, MAX_FAILURE_WINDOW_MS],
+    ["a 429 with Retry-After: 0", 429, { "Retry-After": "0" }, 0],
+    ["a 500 without Retry-After", 500, {}, DEFAULT_FAILURE_WINDOW_MS],
+    ["a 429 with a Retry-After that isn't a number or a date", 429, { "Retry-After": "soon" }, DEFAULT_FAILURE_WINDOW_MS],
+    ["a 429 with a Retry-After that isn't a whole number", 429, { "Retry-After": "1.5" }, DEFAULT_FAILURE_WINDOW_MS],
+  ] as const) {
+    it(`is ${window} ms for ${name}`, async () => {
+      expect(modelReadFailureWindow(await failedRead(status, headers))).toBe(window);
+    });
+  }
+
+  it("reads a Retry-After date, and is 0 for one that's past", async () => {
+    const soon = await failedRead(429, { "Retry-After": "Fri, 18 Dec 2026 12:00:03 GMT" });
+    const past = await failedRead(429, { "Retry-After": "Fri, 18 Dec 2026 11:59:00 GMT" });
+    mock.method(Date, "now", () => Date.parse("Fri, 18 Dec 2026 12:00:00 GMT"));
+
+    expect(modelReadFailureWindow(soon)).toBe(3_000);
+    expect(modelReadFailureWindow(past)).toBe(0);
+  });
+
+  it("is the default for a read without a response, an API error without headers, or a model that can't be read", async () => {
+    nock(BASE_PATH).get(MODEL_PATH).replyWithError("connection reset");
+    const withoutHeaders = new FgaApiInternalError({ isAxiosError: true, message: "boom", config: {} } as AxiosError);
+
+    expect(modelReadFailureWindow(await readError(clientWithoutCredentials()))).toBe(DEFAULT_FAILURE_WINDOW_MS);
+    expect(withoutHeaders.responseHeader).toBeUndefined();
+    expect(modelReadFailureWindow(withoutHeaders)).toBe(DEFAULT_FAILURE_WINDOW_MS);
+    expect(modelReadFailureWindow(new TypeError("not a model"))).toBe(DEFAULT_FAILURE_WINDOW_MS);
+  });
+
+  it("is 0 for an error that fails the call, even with a Retry-After", async () => {
+    const forbidden = await failedRead(403, { "Retry-After": "5" });
+    const missing = await failedRead(400, {}, { code: "authorization_model_not_found", message: "not found" });
+
+    expect(modelReadFailureWindow(forbidden)).toBe(0);
+    expect(modelReadFailureWindow(missing)).toBe(0);
+    expect(modelReadFailureWindow(new TokenRequestError(new FgaError("token")))).toBe(0);
   });
 });

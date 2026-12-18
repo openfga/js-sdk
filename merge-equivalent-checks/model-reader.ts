@@ -82,6 +82,35 @@ export function modelReadFailsCall(error: unknown): boolean {
     && MISSING_MODEL_OR_STORE_CODES.has(error.apiErrorCode);
 }
 
+// How long calls send unmerged without reading after a model read that falls back: the response's Retry-After,
+// at most MAX_FAILURE_WINDOW_MS, else DEFAULT_FAILURE_WINDOW_MS.
+export const DEFAULT_FAILURE_WINDOW_MS = 1_000;
+export const MAX_FAILURE_WINDOW_MS = 60_000;
+
+/**
+ * How long, in milliseconds, the model cache keeps a failed read's error. 0 for an error that fails the call.
+ */
+export function modelReadFailureWindow(error: unknown): number {
+  if (modelReadFailsCall(error)) {
+    return 0;
+  }
+  const retryAfter = retryAfterMs(error);
+  return retryAfter === undefined ? DEFAULT_FAILURE_WINDOW_MS : Math.min(Math.max(retryAfter, 0), MAX_FAILURE_WINDOW_MS);
+}
+
+// The response's Retry-After in milliseconds, in seconds or as an HTTP date, if it has a valid one.
+function retryAfterMs(error: unknown): number | undefined {
+  const headers = error instanceof FgaApiError ? error.responseHeader ?? {} : {};
+  const name = Object.keys(headers).find((key) => key.toLowerCase() === "retry-after");
+  const value = name === undefined ? "" : String(headers[name]).trim();
+  if (/^\d+$/.test(value)) {
+    return Number(value) * 1000;
+  }
+  // An HTTP date has letters. Date.parse would read "1.5" as a date too.
+  const date = /[a-z]/i.test(value) ? Date.parse(value) : NaN;
+  return Number.isNaN(date) ? undefined : date - Date.now();
+}
+
 /**
  * The error a failed model read fails the call with: the token request's own error if that's what failed.
  */

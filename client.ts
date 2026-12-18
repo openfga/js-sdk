@@ -68,6 +68,7 @@ import {
 } from "./merge-equivalent-checks/merge";
 import { answeredByApi, MergeMetrics } from "./merge-equivalent-checks/metrics";
 import { ModelCache } from "./merge-equivalent-checks/model-cache";
+import { modelReadFailureWindow } from "./merge-equivalent-checks/model-reader";
 
 export type UserClientConfigurationParams = UserConfigurationParams & {
   storeId?: string;
@@ -295,7 +296,7 @@ export class OpenFgaClient extends BaseAPI {
   protected configuration: ClientConfiguration;
   // Models read by batchCheck's mergeEquivalentChecks option. The read shares this.api's access token.
   private readonly modelCache = new ModelCache((storeId, authorizationModelId, headers) =>
-    readAliases(this.api, storeId, authorizationModelId, headers));
+    readAliases(this.api, storeId, authorizationModelId, headers), { failureWindow: modelReadFailureWindow });
 
   constructor(configuration: ClientConfiguration | UserClientConfigurationParams, protected axios?: AxiosInstance) {
     super(configuration, axios);

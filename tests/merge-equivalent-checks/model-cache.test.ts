@@ -1,4 +1,4 @@
-import { describe, it } from "node:test";
+import { afterEach, describe, it, mock } from "node:test";
 
 import { MAX_MODELS, ModelCache, ModelLookup } from "../../merge-equivalent-checks/model-cache";
 import { expect } from "../helpers/expect";
@@ -21,7 +21,21 @@ function errorOf<T>(lookup: ModelLookup<T>): unknown {
   return "error" in lookup ? lookup.error : undefined;
 }
 
+// Freezes performance.now, which times the failure window, and returns a function that moves it on.
+function mockClock(): (ms: number) => void {
+  const start = performance.now();
+  let elapsed = 0;
+  mock.method(performance, "now", () => start + elapsed);
+  return (ms) => {
+    elapsed += ms;
+  };
+}
+
 describe("ModelCache", () => {
+  afterEach(() => {
+    mock.restoreAll();
+  });
+
   it("shares one read between parallel lookups, and later lookups hit", async () => {
     const release = deferred<string>();
     let reads = 0;
@@ -96,7 +110,7 @@ describe("ModelCache", () => {
   });
 
   it("drops the least recently used model", async () => {
-    const cache = new ModelCache(async (store, model) => `${store}/${model}`, 2);
+    const cache = new ModelCache(async (store, model) => `${store}/${model}`, { maxModels: 2 });
 
     await cache.lookup("a", "1");
     await cache.lookup("b", "1");
@@ -167,5 +181,50 @@ describe("ModelCache", () => {
     expect(reads).toEqual([{ Authorization: "Bearer bad" }, { authorization: "Bearer good" }, undefined]);
     expect(lookups.map(errorOf)).toEqual([forbidden, undefined, forbidden, undefined, undefined]);
     expect(lookups.map(valueOf)).toEqual([undefined, "aliases", undefined, "aliases", "aliases"]);
+  });
+
+  it("keeps a failed read's error for its failure window, for every lookup, then reads again", async () => {
+    const advance = mockClock();
+    const error = new Error("rate limited");
+    let reads = 0;
+    const cache = new ModelCache(async () => {
+      reads++;
+      if (reads === 1) {
+        throw error;
+      }
+      return "aliases";
+    }, { failureWindow: (failure) => (failure === error ? 1_000 : 0) });
+
+    const first = await cache.lookup("store", "model");
+    advance(999);
+    const inWindow = await cache.lookup("store", "model", { Authorization: "Bearer other" });
+    const otherModel = await cache.lookup("store", "other");
+    advance(1);
+    const after = await cache.lookup("store", "model");
+
+    expect([errorOf(first), errorOf(inWindow)]).toEqual([error, error]);
+    expect(inWindow.hit).toBe(false);
+    expect(valueOf(otherModel)).toBe("aliases");
+    expect(valueOf(after)).toBe("aliases");
+    expect(reads).toBe(3);
+    expect(await cache.lookup("store", "model")).toEqual({ value: "aliases", hit: true });
+  });
+
+  it("never replaces a value another read cached meanwhile with a failure", async () => {
+    const good = deferred<string>();
+    const bad = deferred<string>();
+    const cache = new ModelCache(
+      (_store, _model, headers) => (headers?.Authorization === "good" ? good.promise : bad.promise),
+      { failureWindow: () => 1_000 },
+    );
+
+    const goodLookup = cache.lookup("store", "model", { Authorization: "good" });
+    const badLookup = cache.lookup("store", "model", { Authorization: "bad" });
+    good.resolve("aliases");
+    await goodLookup;
+    bad.reject(new Error("rate limited"));
+
+    expect(errorOf(await badLookup)).toBeInstanceOf(Error);
+    expect(await cache.lookup("store", "model")).toEqual({ value: "aliases", hit: true });
   });
 });

@@ -18,28 +18,47 @@ export type ModelReader<T> = (
  */
 export type ModelLookup<T> = { value: T; hit: boolean } | { error: unknown; hit: false };
 
+export interface ModelCacheOptions {
+  /** How many models to keep. */
+  maxModels?: number;
+  /** How long to keep a failed read's error, in milliseconds. 0, the default, keeps nothing. */
+  failureWindow?: (error: unknown) => number;
+}
+
+// A cached value, or a failed read's error kept until `until` (from performance.now).
+type Entry<T> = { value: T } | { error: unknown; until: number };
+
 /**
  * An in-memory cache of values worked out from authorization models, used by batchCheck's
  * `mergeEquivalentChecks` option.
  *
- * A model never changes once it's written, so a cached value never goes stale. Only successful reads are
- * cached, so after a failure the next lookup reads again. Overlapping lookups with the same Authorization header
- * share one read.
+ * A model never changes once it's written, so a cached value never goes stale. A failed read's error is kept for
+ * its failure window, if any. Overlapping lookups with the same Authorization header share one read.
  */
 export class ModelCache<T> {
-  private readonly values = new Map<string, T>();
+  private readonly entries = new Map<string, Entry<T>>();
   private readonly reads = new Map<string, Promise<T>>();
+  private readonly maxModels: number;
+  private readonly failureWindow: (error: unknown) => number;
 
-  constructor(private readonly read: ModelReader<T>, private readonly maxModels: number = MAX_MODELS) {}
+  constructor(private readonly read: ModelReader<T>, options: ModelCacheOptions = {}) {
+    this.maxModels = options.maxModels ?? MAX_MODELS;
+    this.failureWindow = options.failureWindow ?? (() => 0);
+  }
 
   /**
-   * Returns the value for a model, reading the model if it isn't cached. A shared read is sent with the headers of
-   * the lookup that started it.
+   * Returns the value for a model, reading the model if it isn't cached. In a failure window, returns the kept
+   * error without reading. A shared read is sent with the headers of the lookup that started it.
    */
   async lookup(storeId: string, authorizationModelId: string, headers?: Record<string, string>): Promise<ModelLookup<T>> {
     const key = JSON.stringify([storeId, authorizationModelId]);
-    if (this.values.has(key)) {
-      return { value: this.touch(key), hit: true };
+    const entry = this.entries.get(key);
+    if (entry && "value" in entry) {
+      this.store(key, entry);
+      return { value: entry.value, hit: true };
+    }
+    if (entry && performance.now() < entry.until) {
+      return { error: entry.error, hit: false };
     }
 
     // Calls with other credentials don't share the read, so a call never gets another call's 401 or 403.
@@ -63,29 +82,34 @@ export class ModelCache<T> {
     const read = Promise.resolve()
       .then(() => this.read(storeId, authorizationModelId, headers))
       .then((value) => {
-        this.store(key, value);
+        this.store(key, { value });
         return value;
+      }, (error) => {
+        this.storeFailure(key, error);
+        throw error;
       })
       .finally(() => this.reads.delete(readKey));
     this.reads.set(readKey, read);
     return read;
   }
 
-  private touch(key: string): T {
-    const value = this.values.get(key) as T;
-    this.values.delete(key);
-    this.values.set(key, value);
-    return value;
+  private storeFailure(key: string, error: unknown): void {
+    const window = this.failureWindow(error);
+    const cached = this.entries.get(key);
+    // Never replaces a value another call's read cached meanwhile.
+    if (window > 0 && !(cached && "value" in cached)) {
+      this.store(key, { error, until: performance.now() + window });
+    }
   }
 
-  private store(key: string, value: T): void {
-    this.values.delete(key);
-    this.values.set(key, value);
-    for (const oldest of this.values.keys()) {
-      if (this.values.size <= this.maxModels) {
+  private store(key: string, entry: Entry<T>): void {
+    this.entries.delete(key);
+    this.entries.set(key, entry);
+    for (const oldest of this.entries.keys()) {
+      if (this.entries.size <= this.maxModels) {
         break;
       }
-      this.values.delete(oldest);
+      this.entries.delete(oldest);
     }
   }
 }
