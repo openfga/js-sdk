@@ -82,23 +82,18 @@ describe("Streaming Utilities", () => {
       expect(results).toHaveLength(2);
     });
 
-    it("should skip invalid JSON lines", async () => {
-      const consoleWarnSpy = mock.method(console, "warn", () => {});
-
+    it("should reject on malformed JSON lines instead of skipping them", async () => {
       const ndjson = "{\"result\":{\"object\":\"document:1\"}}\ninvalid json\n{\"result\":{\"object\":\"document:2\"}}\n";
       const stream = Readable.from([ndjson]);
 
       const results: any[] = [];
-      for await (const item of parseNDJSONStream(stream)) {
-        results.push(item);
-      }
+      await expect(async () => {
+        for await (const item of parseNDJSONStream(stream)) {
+          results.push(item);
+        }
+      }).rejects.toThrow("Malformed NDJSON line");
 
-      expect(results).toHaveLength(2);
-      expect(results[0]).toEqual({ result: { object: "document:1" } });
-      expect(results[1]).toEqual({ result: { object: "document:2" } });
-      expect(consoleWarnSpy).toHaveBeenCalled();
-
-      consoleWarnSpy.mock.restore();
+      expect(results).toEqual([{ result: { object: "document:1" } }]);
     });
 
     it("should parse when Readable emits Buffer chunks", async () => {
@@ -122,17 +117,16 @@ describe("Streaming Utilities", () => {
       expect(out).toEqual([{ a: 1 }, { b: 2 }]);
     });
 
-    it("should skip invalid final JSON buffer and warn", async () => {
-      const warn = mock.method(console, "warn", () => {});
+    it("should reject on a malformed final JSON buffer", async () => {
       const stream = Readable.from(["{\"a\":1}\n{\"b\":"]);
 
       const out: any[] = [];
-      for await (const item of parseNDJSONStream(stream)) {
-        out.push(item);
-      }
+      await expect(async () => {
+        for await (const item of parseNDJSONStream(stream)) {
+          out.push(item);
+        }
+      }).rejects.toThrow("Malformed NDJSON line");
       expect(out).toEqual([{ a: 1 }]);
-      expect(warn).toHaveBeenCalled();
-      warn.mock.restore();
     });
 
     it("should parse when given a string input", async () => {
@@ -249,17 +243,16 @@ describe("Streaming Utilities", () => {
       expect(emitter.listenerCount("error")).toBe(0);
     });
 
-    it("should warn on invalid JSON line in string input path", async () => {
-      const warn = mock.method(console, "warn", () => {});
+    it("should reject on malformed JSON line in string input path", async () => {
       const input = "{\"a\":1}\nnot json\n{\"b\":2}\n";
 
       const out: any[] = [];
-      for await (const item of parseNDJSONStream(input as any)) {
-        out.push(item);
-      }
-      expect(out).toEqual([{ a: 1 }, { b: 2 }]);
-      expect(warn).toHaveBeenCalled();
-      warn.mock.restore();
+      await expect(async () => {
+        for await (const item of parseNDJSONStream(input as any)) {
+          out.push(item);
+        }
+      }).rejects.toThrow("Malformed NDJSON line");
+      expect(out).toEqual([{ a: 1 }]);
     });
   });
 });
