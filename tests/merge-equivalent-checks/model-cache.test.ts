@@ -256,6 +256,23 @@ describe("ModelCache", () => {
     expect((await cache.lookup("a", "model")).hit).toBe(true);
   });
 
+  it("says whether the lookup started the read that failed", async () => {
+    mockClock();
+    const error = new Error("rate limited");
+    const cache = new ModelCache<string>(async () => {
+      throw error;
+    }, { failureWindow: () => 1_000 });
+
+    const [first, joined] = await Promise.all([cache.lookup("store", "model"), cache.lookup("store", "model")]);
+    const kept = await cache.lookup("store", "model");
+
+    expect([first, joined, kept]).toEqual([
+      { error, hit: false, started: true },
+      { error, hit: false, started: false },
+      { error, hit: false, started: false },
+    ]);
+  });
+
   it("drops the kept failures whose window has ended when it keeps a new one", async () => {
     const advance = mockClock();
     const cache = new ModelCache<string>(async () => {

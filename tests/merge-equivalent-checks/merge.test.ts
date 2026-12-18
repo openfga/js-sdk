@@ -20,7 +20,9 @@ import {
   ClientBatchCheckItem,
   ContextualTupleKeys,
   FgaApiAuthenticationError,
+  FgaApiNotFoundError,
   FgaApiRateLimitExceededError,
+  FgaApiValidationError,
   FgaError,
   FgaValidationError,
   TelemetryAttribute,
@@ -351,7 +353,7 @@ describe("groupChecks", () => {
     const { metrics, recorded } = recordedMetrics();
     const items = checks();
 
-    const result = groupChecks({ error: apiError(FgaApiRateLimitExceededError, 429), hit: false }, items, metrics);
+    const result = groupChecks({ error: apiError(FgaApiRateLimitExceededError, 429), hit: false, started: true }, items, metrics);
 
     expect(result).toEqual(unmerged(items));
     expect(recorded().map((metric) => [metric.name, metric.value, metric.attributes[TelemetryAttribute.HttpResponseStatusCode]])).toEqual([
@@ -359,6 +361,32 @@ describe("groupChecks", () => {
       ["fga-client.batch_check.merge_fallback", 1, 429],
       ["fga-client.batch_check.checks_requested", 4, undefined],
     ]);
+  });
+
+  it("sends unmerged, without warning, when an error that fails the call came from another call's read", () => {
+    const warn = mock.method(console, "warn", () => undefined);
+    const missingModel = apiError(FgaApiValidationError, 400, { code: "authorization_model_not_found" });
+    const missingStore = apiError(FgaApiNotFoundError, 404, { code: "store_id_not_found" });
+    for (const [error, status] of [
+      [new TokenRequestError(new FgaError("token request failed")), undefined],
+      [apiError(FgaApiAuthenticationError, 401), 401],
+      [apiError(FgaApiAuthenticationError, 403), 403],
+      [missingModel, 400],
+      [missingStore, 404],
+    ] as const) {
+      const { metrics, recorded } = recordedMetrics();
+      const items = checks();
+
+      const result = groupChecks({ error, hit: false, started: false }, items, metrics);
+
+      expect(result).toEqual(unmerged(items));
+      expect(recorded().map((metric) => [metric.name, metric.attributes[TelemetryAttribute.HttpResponseStatusCode]])).toEqual([
+        ["fga-client.model_cache.lookup", undefined],
+        ["fga-client.batch_check.merge_fallback", status],
+        ["fga-client.batch_check.checks_requested", undefined],
+      ]);
+    }
+    expect(warn.mock.callCount()).toBe(0);
   });
 
   it("fails with the error that fails the call, and records only the lookup", () => {
@@ -369,7 +397,7 @@ describe("groupChecks", () => {
 
       let error: unknown;
       try {
-        groupChecks({ error: lookupError, hit: false }, checks(), metrics);
+        groupChecks({ error: lookupError, hit: false, started: true }, checks(), metrics);
       } catch (err) {
         error = err;
       }
@@ -403,7 +431,7 @@ describe("groupChecks", () => {
     const telemetry = new TelemetryConfiguration({});
     const counter = mock.method(telemetry.recorder, "counter", () => undefined as never);
 
-    groupChecks({ error: apiError(FgaApiRateLimitExceededError, 429), hit: false }, checks(), new MergeMetrics(telemetry, STORE_ID, MODEL_ID));
+    groupChecks({ error: apiError(FgaApiRateLimitExceededError, 429), hit: false, started: true }, checks(), new MergeMetrics(telemetry, STORE_ID, MODEL_ID));
 
     expect(counter.mock.callCount()).toBe(0);
   });

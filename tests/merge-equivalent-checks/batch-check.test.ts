@@ -653,6 +653,33 @@ describe("batchCheck with mergeEquivalentChecks", () => {
       expect(server.sentChecks).toEqual(MERGED);
     });
 
+    it("sends unmerged instead of failing when another call's read failed on that call's own credentials", async () => {
+      const warn = silenceWarnings();
+      const { client, configuration } = newClient();
+      const counters = countersRecorded(configuration);
+      server.modelReply = () => {
+        const { headers } = server.modelReads[server.modelReads.length - 1];
+        return headers.get("x-api-key") === "bad" ? [401, {}] : [200, { authorization_model: MODEL }];
+      };
+
+      // Same Authorization header (none), so the second call joins the first one's read.
+      const bad = rejection(merged(client, checks(), { headers: { "X-Api-Key": "bad" } }));
+      const good = merged(client, checks(), { headers: { "X-Api-Key": "good" } });
+
+      expect(await bad).toBeInstanceOf(FgaApiAuthenticationError);
+      expect((await good).checksSent).toBe(4);
+      expect(server.modelReads).toHaveLength(1);
+      expect(server.sentChecks).toEqual(UNMERGED);
+      expect(server.sentHeaders.map((headers) => headers.get("x-api-key"))).toEqual(["good"]);
+      expect(counters("fga-client.batch_check.merge_fallback").map((c) => c.attributes[TelemetryAttribute.HttpResponseStatusCode]))
+        .toEqual([401]);
+      expect(warn.mock.callCount()).toBe(0);
+
+      // Nothing was kept: the next call reads the model again, and merges.
+      expect((await merged(client, checks(), { headers: { "X-Api-Key": "good" } })).checksSent).toBe(2);
+      expect(server.modelReads).toHaveLength(2);
+    });
+
     it("reads the model and sends the checks to the store the call started with", async () => {
       const { client } = newClient();
       server.modelReply = () => {

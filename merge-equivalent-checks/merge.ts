@@ -85,7 +85,7 @@ export function snapshotChecks(checks: ClientBatchCheckItem[]): ClientBatchCheck
 
 /**
  * Groups the checks with the model's aliases, or sends each one unmerged if the model couldn't be read or grouping
- * failed. Throws if the model read error fails the call, before anything is sent.
+ * failed. Throws, before anything is sent, if the call's own model read failed in a way that fails the call.
  */
 export function groupChecks(lookup: ModelLookup<Aliases>, checks: ClientBatchCheckItem[], metrics: MergeMetrics): Group[] {
   metrics.modelCacheLookup(lookup.hit);
@@ -93,8 +93,9 @@ export function groupChecks(lookup: ModelLookup<Aliases>, checks: ClientBatchChe
   let groups: Group[];
   if ("error" in lookup) {
     // BatchCheck would fail too without a token or if the model or store is missing, and falling back on a 401
-    // or 403 would hide wrong credentials.
-    if (modelReadFailsCall(lookup.error)) {
+    // or 403 would hide wrong credentials. A call that joined another call's read sends unmerged instead, so its
+    // own credentials decide, as with the option off.
+    if (lookup.started && modelReadFailsCall(lookup.error)) {
       throw callError(lookup.error);
     }
     groups = unmerged(checks);
