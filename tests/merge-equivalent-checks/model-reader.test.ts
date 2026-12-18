@@ -266,7 +266,8 @@ describe("modelReadFailureWindow", () => {
   for (const [name, status, headers, window] of [
     ["a 429 with Retry-After in seconds", 429, { "Retry-After": "5" }, 5_000],
     ["a 503 with a Retry-After over the cap", 503, { "Retry-After": "600" }, MAX_FAILURE_WINDOW_MS],
-    ["a 429 with Retry-After: 0", 429, { "Retry-After": "0" }, 0],
+    ["a 429 with Retry-After: 0", 429, { "Retry-After": "0" }, DEFAULT_FAILURE_WINDOW_MS],
+    ["a 429 with a negative Retry-After", 429, { "Retry-After": "-5" }, DEFAULT_FAILURE_WINDOW_MS],
     ["a 500 without Retry-After", 500, {}, DEFAULT_FAILURE_WINDOW_MS],
     ["a 429 with a Retry-After that isn't a number or a date", 429, { "Retry-After": "soon" }, DEFAULT_FAILURE_WINDOW_MS],
     ["a 429 with a Retry-After that isn't a whole number", 429, { "Retry-After": "1.5" }, DEFAULT_FAILURE_WINDOW_MS],
@@ -276,13 +277,13 @@ describe("modelReadFailureWindow", () => {
     });
   }
 
-  it("reads a Retry-After date, and is 0 for one that's past", async () => {
+  it("reads a Retry-After date, and is the default for one that's past", async () => {
     const soon = await failedRead(429, { "Retry-After": "Fri, 18 Dec 2026 12:00:03 GMT" });
     const past = await failedRead(429, { "Retry-After": "Fri, 18 Dec 2026 11:59:00 GMT" });
     mock.method(Date, "now", () => Date.parse("Fri, 18 Dec 2026 12:00:00 GMT"));
 
     expect(modelReadFailureWindow(soon)).toBe(3_000);
-    expect(modelReadFailureWindow(past)).toBe(0);
+    expect(modelReadFailureWindow(past)).toBe(DEFAULT_FAILURE_WINDOW_MS);
   });
 
   it("is the default for a read without a response, an API error without headers, or a model that can't be read", async () => {

@@ -671,6 +671,7 @@ describe("batchCheck with mergeEquivalentChecks", () => {
     const failures: [string, Reply, number][] = [
       ["a 429 with Retry-After: 2", [429, {}, { "Retry-After": "2" }], 2_000],
       ["a 500 without Retry-After", [500, {}], DEFAULT_FAILURE_WINDOW_MS],
+      ["a 429 with Retry-After: 0", [429, {}, { "Retry-After": "0" }], DEFAULT_FAILURE_WINDOW_MS],
       ["a 503 with Retry-After: 600", [503, {}, { "Retry-After": "600" }], 60_000],
     ];
     for (const [name, reply, window] of failures) {

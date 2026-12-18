@@ -82,8 +82,8 @@ export function modelReadFailsCall(error: unknown): boolean {
     && MISSING_MODEL_OR_STORE_CODES.has(error.apiErrorCode);
 }
 
-// How long calls send unmerged without reading after a model read that falls back: the response's Retry-After,
-// at most MAX_FAILURE_WINDOW_MS, else DEFAULT_FAILURE_WINDOW_MS.
+// How long calls send unmerged without reading after a model read that falls back: the response's Retry-After if
+// it's positive, at most MAX_FAILURE_WINDOW_MS, else DEFAULT_FAILURE_WINDOW_MS.
 export const DEFAULT_FAILURE_WINDOW_MS = 1_000;
 export const MAX_FAILURE_WINDOW_MS = 60_000;
 
@@ -95,11 +95,11 @@ export function modelReadFailureWindow(error: unknown): number {
     return 0;
   }
   const retryAfter = retryAfterMs(error);
-  return retryAfter === undefined ? DEFAULT_FAILURE_WINDOW_MS : Math.min(Math.max(retryAfter, 0), MAX_FAILURE_WINDOW_MS);
+  return retryAfter > 0 ? Math.min(retryAfter, MAX_FAILURE_WINDOW_MS) : DEFAULT_FAILURE_WINDOW_MS;
 }
 
-// The response's Retry-After in milliseconds, in seconds or as an HTTP date, if it has a valid one.
-function retryAfterMs(error: unknown): number | undefined {
+// The response's Retry-After in milliseconds, in seconds or as an HTTP date, or 0 without a valid one.
+function retryAfterMs(error: unknown): number {
   const headers = error instanceof FgaApiError ? error.responseHeader ?? {} : {};
   const name = Object.keys(headers).find((key) => key.toLowerCase() === "retry-after");
   const value = name === undefined ? "" : String(headers[name]).trim();
@@ -108,7 +108,7 @@ function retryAfterMs(error: unknown): number | undefined {
   }
   // An HTTP date has letters. Date.parse would read "1.5" as a date too.
   const date = /[a-z]/i.test(value) ? Date.parse(value) : NaN;
-  return Number.isNaN(date) ? undefined : date - Date.now();
+  return Number.isNaN(date) ? 0 : date - Date.now();
 }
 
 /**
