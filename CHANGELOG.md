@@ -1,12 +1,6 @@
 # Changelog
 
 
-## [Unreleased]
-
-### Security
-
-* Run the SDK on Node.js 22.24.0, 24.24.0 or 26.15.1 or later to pick up the [December 2026 Node.js security releases](https://nodejs.org/en/blog/vulnerability). ([#535](https://github.com/openfga/js-sdk/pull/535))
-
 ## [0.9.8](https://github.com/openfga/js-sdk/compare/v0.9.7...v0.9.8) (2026-11-12)
 
 
