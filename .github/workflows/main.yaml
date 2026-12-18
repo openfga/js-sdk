@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 env:
-  TARGET_NODE_VERSION: '^24.24.0'
+  TARGET_NODE_VERSION: '24.x'
 
 jobs:
   build-and-test:
@@ -18,9 +18,7 @@ jobs:
 
     strategy:
       matrix:
-        # Semver ranges set a security-patched floor for each supported major (see SUPPORTED_RUNTIMES.md).
-        # setup-node downloads the latest matching patch when the runner's cached Node.js is older.
-        node-version: ['^22.24.0', '^24.24.0', '^26.15.1']
+        node-version: [22.x, 24.x, 26.x]
 
     steps:
       - name: Harden the runner (Audit all outbound calls)
@@ -36,6 +34,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node-version }}
+          check-latest: true
           registry-url: "https://registry.npmjs.org"
           scope: "@openfga"
           always-auth: false
@@ -78,6 +77,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.TARGET_NODE_VERSION }}
+          check-latest: true
           cache: "npm"
 
       - name: Install dependencies
@@ -140,6 +140,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.TARGET_NODE_VERSION }}
+          check-latest: true
           registry-url: "https://registry.npmjs.org"
           scope: "@openfga"
           always-auth: false

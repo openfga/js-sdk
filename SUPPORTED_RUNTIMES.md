@@ -4,11 +4,11 @@ The OpenFGA JavaScript SDK follows the upstream [Node.js release policy](https:/
 
 ### Currently Supported Versions
 
-| Node.js Version | Upstream Support Status | Minimum Recommended Version | Tested in CI/CD Pipelines |
-|:----------------|:------------------------|:---------------------------:|:-------------------------:|
-| **22**          | LTS                     |           22.24.0           |            Yes            |
-| **24**          | LTS                     |           24.24.0           |            Yes            |
-| **26**          | Current                 |           26.15.1           |            Yes            |
+| Node.js Version | Upstream Support Status | Tested in CI/CD Pipelines |
+|:----------------|:------------------------|:-------------------------:|
+| **22**          | LTS                     |            Yes            |
+| **24**          | LTS                     |            Yes            |
+| **26**          | Current                 |            Yes            |
 
 ### Support Details
 
