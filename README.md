@@ -727,8 +727,8 @@ The option is off by default.
 
 - Leave `mergeEquivalentChecks` out, or set it to `false` or `null`, to keep it off. Any other value that isn't a boolean, like `"true"`, throws a `FgaValidationError`.
 - Set an authorization model ID and use credentials that can read the model. A missing model or store, a model read that returns 401 or 403, or failure to get an access token fails the call before sending any checks.
-- Reuse the client to avoid extra model reads. Each client caches up to 32 models, evicts the least recently used model when the cache is full, and reads an evicted model again when needed. Concurrent calls for the same uncached model share one read using the headers from the call that started it.
-- If a model read times out or returns an error such as 429 or 5xx, the SDK logs a warning with `console.warn` and sends the checks unmerged. It skips retries for that read and tries again the next time it needs the model.
+- Reuse the client to avoid extra model reads. Each client caches up to 32 models, evicts the least recently used model when the cache is full, and reads an evicted model again when needed. Concurrent calls for the same uncached model that send the same `Authorization` header share one read, which uses the headers of the call that started it.
+- If a model read times out or returns an error such as 429 or 5xx, the SDK logs a warning with `console.warn` and sends the checks unmerged. It skips retries for that read. For the response's `Retry-After` if it's positive (up to 60 seconds), or else 1 second, calls with the same `Authorization` header send their checks unmerged without reading the model again.
 - Provide unique correlation IDs that match `^[\w\d-]{1,36}$` (ASCII), or leave them unset and let the SDK generate them.
 - For batch check and model cache metrics, see [OpenTelemetry](docs/opentelemetry.md).
 
