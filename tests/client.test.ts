@@ -9,6 +9,7 @@ import {
   CredentialsMethod,
   FgaApiError,
   FgaApiAuthenticationError,
+  FgaRequiredParamError,
   FgaValidationError,
   OpenFgaClient,
   ListUsersResponse,
@@ -40,6 +41,18 @@ describe("OpenFGA Client", () => {
         expect(
           () => new OpenFgaClient({ ...baseConfig, storeId: "abcsa"! })
         ).toThrow(FgaValidationError);
+      });
+
+      it("should throw an error if the authorizationModelId is not in a valid format", () => {
+        expect(
+          () => new OpenFgaClient({ ...baseConfig, authorizationModelId: "abcsa" })
+        ).toThrow(new FgaValidationError("authorizationModelId", "authorizationModelId must be in ULID format"));
+      });
+
+      it("should reject a storeId in the options that is not in a valid format", async () => {
+        await expect(
+          fgaClient.readAuthorizationModels({ storeId: "abcsa" })
+        ).rejects.toThrow(new FgaValidationError("storeId", "storeId must be in ULID format"));
       });
 
       it("should require storeId when calling endpoints that require it", () => {
@@ -225,6 +238,16 @@ describe("OpenFGA Client", () => {
           },
         });
       });
+
+      it("should require an authorization model ID", async () => {
+        const client = new OpenFgaClient({
+          ...baseConfig,
+          authorizationModelId: undefined,
+          credentials: { method: CredentialsMethod.None },
+        });
+
+        await expect(client.readAuthorizationModel()).rejects.toThrow(FgaRequiredParamError);
+      });
     });
 
     describe("ReadLatestAuthorizationModel", () => {
@@ -246,6 +269,33 @@ describe("OpenFGA Client", () => {
             type_definitions: expect.arrayContaining([]),
           },
         });
+      });
+    });
+
+    describe("CheckValidApiConnection", () => {
+      it("should read the given authorization model", async () => {
+        const modelId = "01H0THVNGCSAZ6SAQVTHPH3F0Q";
+        const scope = nocks.readSingleAuthzModel(defaultConfiguration.storeId!, modelId);
+
+        await fgaClient.checkValidApiConnection({ authorizationModelId: modelId });
+
+        expect(scope.isDone()).toBe(true);
+      });
+
+      it("should read the latest authorization model without a model ID", async () => {
+        const client = new OpenFgaClient({
+          ...baseConfig,
+          authorizationModelId: undefined,
+          credentials: { method: CredentialsMethod.None },
+        });
+        const scope = nock(defaultConfiguration.getBasePath())
+          .get(`/stores/${defaultConfiguration.storeId!}/authorization-models`)
+          .query({ page_size: 1 })
+          .reply(200, { authorization_models: [] });
+
+        await client.checkValidApiConnection();
+
+        expect(scope.isDone()).toBe(true);
       });
     });
 
