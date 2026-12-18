@@ -16,6 +16,10 @@ In cases when metrics events are sent, they will not be viewable outside of infr
 | `fga-client.query.duration`        | Histogram | Yes                | The amount of time the FGA server took to process the request                   |
 | `fga-client.http_request.duration` | Histogram | No                 | The time for a single HTTP request to complete (including retries)              |
 |` fga-client.credentials.request`   | Counter   | Yes                | The total number of times a new token was requested when using ClientCredentials|
+| `fga-client.batch_check.checks_requested` | Counter | Yes | Checks passed to `batchCheck` with `mergeEquivalentChecks` on, in calls that go on to send them |
+| `fga-client.batch_check.checks_sent` | Counter | Yes | Checks actually sent by `batchCheck` with `mergeEquivalentChecks` on, counted for each request whose last attempt got an HTTP response from the FGA API, with results or an error. A request whose last retry got no response isn't counted, even if an earlier attempt got one |
+| `fga-client.batch_check.merge_fallback` | Counter | Yes | `batchCheck` calls that fell back to sending their checks unmerged because the model read failed with an error that doesn't fail the call (such as a 429, a 5xx or a timeout), or the checks couldn't be grouped, or the call waited for another call's model read that failed with an error that fails only the call that started it (such as a 401, 403 or a missing model). After a read that falls back, calls for that model with the same `Authorization` header fall back without reading it for the response's `Retry-After` if it's positive (at most 60 seconds), or else 1 second, and are counted too. Has the `http.response.status_code` of the failed read, when there is one |
+| `fga-client.model_cache.lookup` | Counter | Yes | Authorization model cache lookups by `mergeEquivalentChecks`, one per `batchCheck` call, with a `hit` or `miss` result. Calls that wait for the same model read each count a miss, so there can be more misses than reads. Calls that fall back without reading after a failed read count a miss too |
 
 ### Supported attributes
 
@@ -27,6 +31,7 @@ In cases when metrics events are sent, they will not be viewable outside of infr
 | `fga-client.request.model_id`  | `string`  | Yes                | The authorization model ID that was sent as part of the request, if any             |
 | `fga-client.request.client_id` | `string`  | Yes                | The client ID associated with the request, if any                                   |
 | `fga-client.user`              | `string`  | No                 | The user that is associated with the action of the request for check and list users |
+| `fga-client.model_cache.result` | `string` | Yes | The result of an authorization model cache lookup (`hit`/`miss`) |
 | `http.status_code `            | `int`     | Yes                | The status code of the response                                                     |
 | `http.request.method`          | `string`  | No                 | The HTTP method for the request                                                     |
 | `http.host`                    | `string`  | Yes                | Host identifier of the origin the request was sent to                               |

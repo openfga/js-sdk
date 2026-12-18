@@ -33,5 +33,12 @@ module.exports = [
       "quotes": ["error", "double"],
       "semi": ["error", "always"]
     }
+  },
+  {
+    // A pinned copy of openfga/language's pkg/js/util/equivalent-checks, formatted with Prettier there. Don't edit it here.
+    files: ["internal/equivalent-checks/**/*.ts"],
+    rules: {
+      "indent": "off"
+    }
   }
 ];
