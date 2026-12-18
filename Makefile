@@ -3,11 +3,11 @@
 	update-equivalent-checks-copy check-equivalent-checks-copy
 
 # openfga/language commit to copy the shared equivalent-checks cases from
-LANGUAGE_REF ?= 86e53d9b3aa45b7aa56d79c1b38745f5f0a524fe
+LANGUAGE_REF ?= 7d4e8f57497213c2a06783dcb494531a5545d680
 
 # openfga/language commit to copy pkg/js/util/equivalent-checks from. It's a pinned copy, not a dependency, because
 # @openfga/syntax-transformer, the package it's in, would bring antlr4, ajv and yaml into every install.
-EQUIVALENT_CHECKS_REF ?= 94d9bfc095ac0fa0d1769aa6c9926e6df7e8b614
+EQUIVALENT_CHECKS_REF ?= 7293bae7aa0a08fa1e617c43c973d12954874d66
 EQUIVALENT_CHECKS_DIR := internal/equivalent-checks
 EQUIVALENT_CHECKS_CASES := tests/data/equivalent-checks-cases.json
 

@@ -297,17 +297,13 @@ describe("batchCheck with mergeEquivalentChecks", () => {
       ]);
     });
 
-    it("sends two identical checks unmerged when their context holds more values than Resolve compares", async () => {
+    it("sends two identical checks unmerged when their context is longer than Resolve compares", async () => {
       const { client } = newClient();
-      // 17 levels of [v, v] that share their items: 262,144 values, over the 100,000 Resolve compares, but still a
-      // request of about 2 MB. Many more levels couldn't be sent at all: JSON.stringify writes every shared value.
-      let shared: unknown = true;
-      for (let level = 0; level < 17; level++) {
-        shared = [shared, shared];
-      }
+      // Resolve doesn't compare a check whose key passes 1,000,000 characters (MAX_KEY_LENGTH).
+      const long = "x".repeat(1_000_001);
       const [a, b] = checks();
 
-      const response = await merged(client, [{ ...a, context: { x: shared } }, { ...b, context: { x: shared } }]);
+      const response = await merged(client, [{ ...a, context: { x: long } }, { ...b, context: { x: long } }]);
 
       expect(server.sentChecks).toEqual([["a", "viewer"], ["b", "viewer"]]);
       expect(response.checksSent).toBe(2);

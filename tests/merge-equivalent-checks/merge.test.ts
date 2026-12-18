@@ -81,7 +81,7 @@ function recordedMetrics() {
 }
 
 function aliasesResolvingTo(resolve: () => Group[]): Aliases {
-  const aliases = new Aliases({ type_definitions: [] });
+  const aliases = new Aliases({ type_definitions: [{ type: "user" }] });
   mock.method(aliases, "resolve", resolve);
   return aliases;
 }

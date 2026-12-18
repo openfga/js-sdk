@@ -27,9 +27,9 @@ export function reaches(relations: Relations, from: string, target: string): boo
 
 /**
  * Reads the relations of every type in the model. Throws a TypeError if the model isn't in the
- * API's JSON shape. Like the Go version, it checks the type of every field it reads, and accepts
- * anything in the fields it only checks are there: this, tupleToUserset, union, intersection and
- * difference.
+ * API's JSON shape or has no type definitions. Like the Go version, it checks the type of every
+ * field it reads, and accepts anything in the fields it only checks are there: this,
+ * tupleToUserset, union, intersection and difference.
  */
 export function readModel(model: AuthorizationModelLike): Map<string, Relations> {
   if (!isRecord(model)) {
@@ -39,6 +39,12 @@ export function readModel(model: AuthorizationModelLike): Map<string, Relations>
   const typeDefinitions = model.type_definitions ?? [];
   if (!Array.isArray(typeDefinitions)) {
     throw new TypeError("The authorization model's type_definitions must be a list");
+  }
+  // Without types every check would be sent as is, so merging would be silently off.
+  if (typeDefinitions.length === 0) {
+    throw new TypeError(
+      "The authorization model has no type_definitions (for a ReadAuthorizationModel response, pass its authorization_model)",
+    );
   }
 
   const types = new Map<string, Relations>();
@@ -77,7 +83,7 @@ function resolveAliases(rewrites: Readonly<Record<string, unknown>>, path: strin
     const chain: string[] = [];
     let final: string | undefined;
 
-    for (let current = name; ; ) {
+    for (let current = name; ;) {
       if (!targets.has(current) || onChain.has(current)) {
         // A missing relation or a loop: the chain has no final relation.
         break;

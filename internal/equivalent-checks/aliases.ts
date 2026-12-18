@@ -1,16 +1,22 @@
-import { comparisonKey } from "./canonical";
+import { Keys, MAX_KEY_LENGTH, readTuples, stringsKey, type TupleItem } from "./keys";
 import { reaches, readModel, type Relations } from "./model";
-import { isPlainList, isPlainObject, NOT_DATA, readData } from "./plain";
 import type { AuthorizationModelLike, Check, Group } from "./types";
 
-/** The most contextual tuples the server accepts on a check. A check with more is sent as is. */
-const MAX_CONTEXTUAL_TUPLES = 100;
+/** How to send a check. */
+interface Plan {
+  /** The relation to send the check with, or undefined to send it as is. */
+  readonly final?: string;
+  /** A key of the final relation, user and object, or undefined if it would be too long. */
+  readonly fields?: string;
+  /** The contextual tuples, or undefined for none. */
+  readonly tuples?: readonly TupleItem[];
+}
+
+const AS_IS: Plan = {};
 
 /**
  * Where every relation in an authorization model ends after following its aliases. Create it once
  * per model and keep it: {@link Aliases.resolve} only looks relations up.
- *
- * Rules: https://github.com/openfga/rfcs/blob/main/20261106-sdk-batch-check-merge-equivalent-checks.md#merge-rules
  *
  * @example
  * const aliases = new Aliases(model);
@@ -24,7 +30,8 @@ export class Aliases {
    *
    * @param model - `response.authorization_model` from ReadAuthorizationModel, or a model's JSON
    *   parsed with `JSON.parse`. Not the whole response, which has no `type_definitions`.
-   * @throws TypeError if the model is missing or isn't in the API's JSON shape.
+   * @throws TypeError if the model is missing, isn't in the API's JSON shape, or has no
+   *   `type_definitions` (missing, null or empty), since then no check could be merged.
    */
   constructor(model: AuthorizationModelLike) {
     this.types = readModel(model);
@@ -32,46 +39,66 @@ export class Aliases {
 
   /**
    * Groups checks that are certain to get the same answer. Send one check per group, then copy its
-   * answer to every member.
+   * answer to every member. Groups are in the order of their first check, and the same input
+   * always gives the same groups and IDs.
    *
-   * The result is deterministic: the same model and checks, in the same order, give the same
-   * groups and IDs. Groups are in the order of their first check. Resolve doesn't change the
-   * checks, and doesn't throw because of a context value it can't compare: that check is just not
-   * merged. It never calls a getter or toJSON in a check's context or contextual tuples, or for the
-   * check's context and contextualTuples fields. Context and contextual tuples that aren't plain
-   * objects and arrays of data properties aren't merged, since what's sent could differ from what
-   * was compared.
+   * Resolve doesn't change the checks, and doesn't throw because of a context or contextual tuple:
+   * a check whose values it can't compare just isn't merged.
    *
-   * @param checks - The checks passed to BatchCheck, with unique correlation IDs.
+   * @param checks - The checks passed to BatchCheck, shaped like JSON.parse output (see index.ts),
+   *   with unique correlation IDs.
    * @returns One group per check to send.
    */
   resolve(checks: readonly Check[]): Group[] {
-    const finals = checks.map((check) => this.finalRelation(check));
-    const keys = groupKeys(checks, finals);
+    const plans = checks.map((check) => this.plan(check));
+    const groups = new Map<string, number[]>();
 
     // Maps keep insertion order, so groups keep the order of their first check.
-    const groups = new Map<string, number[]>();
-    for (let index = 0; index < keys.length; index++) {
-      const members = groups.get(keys[index]);
+    groupKeys(checks, plans).forEach((key, index) => {
+      const members = groups.get(key);
       if (members === undefined) {
-        groups.set(keys[index], [index]);
+        groups.set(key, [index]);
       } else {
         members.push(index);
       }
+    });
+
+    return buildGroups(checks, plans, [...groups.values()]);
+  }
+
+  /**
+   * Works out how to send a check.
+   */
+  private plan(check: Check): Plan {
+    const { user, relation, object } = check;
+    if (typeof user !== "string" || typeof relation !== "string" || typeof object !== "string") {
+      return AS_IS;
     }
 
-    return buildGroups(checks, finals, [...groups.values()]);
+    const final = this.finalRelation(user, relation, object);
+    if (final === undefined) {
+      return AS_IS;
+    }
+
+    // The server's answer can depend on which repeated tuple it reads first. Servers with
+    // https://github.com/openfga/openfga/pull/3410 reject repeats with different conditions.
+    const tuples = readTuples(check);
+    if (tuples.asIs) {
+      return AS_IS;
+    }
+
+    // A check too long to key is a group of its own.
+    if (final.length + user.length + object.length > MAX_KEY_LENGTH) {
+      return { final };
+    }
+
+    return { final, fields: stringsKey(final, user, object), tuples: tuples.items };
   }
 
   /**
    * Returns the relation to send the check with, or undefined to send it as is.
    */
-  private finalRelation(check: Check): string | undefined {
-    const { user, relation, object } = check;
-    if (typeof user !== "string" || typeof relation !== "string" || typeof object !== "string") {
-      return undefined;
-    }
-
+  private finalRelation(user: string, relation: string, object: string): string | undefined {
     const [objectType, objectId] = partition(object, ":");
     const relations = this.types.get(objectType);
     if (objectId === undefined || relations === undefined || !relations.has(relation)) {
@@ -94,10 +121,8 @@ export class Aliases {
       return undefined;
     }
 
-    // The legacy Check algorithm says a userset always has its own relation on its own object, at
-    // every step of a chain, so a merged check could get a different answer. The weighted graph
-    // algorithm drops this rule, so this check can go once supported servers no longer use the
-    // legacy one:
+    // The legacy Check algorithm can answer a merged check differently for a userset on its own
+    // object. This can go once servers use only the weighted graph algorithm, see
     // https://openfga.dev/blog/weighted-graph-upcoming-changes#5-self-referential-usersets
     if (
       userRelation !== undefined &&
@@ -108,13 +133,6 @@ export class Aliases {
       return undefined;
     }
 
-    // The server's answer can depend on which of these tuples it reads first.
-    // https://github.com/openfga/openfga/pull/3410 makes the server reject copies with different
-    // conditions, but servers without it still accept them.
-    if (tuplesSentAsIs(check)) {
-      return undefined;
-    }
-
     return resolved.final;
   }
 }
@@ -122,48 +140,43 @@ export class Aliases {
 /**
  * Returns the key of each check's group.
  */
-function groupKeys(checks: readonly Check[], finals: readonly (string | undefined)[]): string[] {
-  // The final relation, user and object, or undefined for a check sent as is.
-  const shortKeys = checks.map((check, index) => {
-    const final = finals[index];
-    return final === undefined ? undefined : JSON.stringify([final, check.user, check.object]);
-  });
-
+function groupKeys(checks: readonly Check[], plans: readonly Plan[]): string[] {
+  const keys = new Keys();
   const counts = new Map<string, number>();
-  for (const key of shortKeys) {
-    if (key !== undefined) {
-      counts.set(key, (counts.get(key) ?? 0) + 1);
+  for (const { fields } of plans) {
+    if (fields !== undefined) {
+      counts.set(fields, (counts.get(fields) ?? 0) + 1);
     }
   }
 
-  // Keys of different lengths, or with a number where others have a string, never collide.
-  return shortKeys.map((key, index) => {
-    // A check sent as is is a group of its own.
-    if (key === undefined) {
-      return JSON.stringify([index]);
+  // Every key but "#<index>" starts with the fields, whose own key starts with a digit.
+  return plans.map(({ fields, tuples }, index) => {
+    // A check sent as is, or too long to key, is a group of its own.
+    if (fields === undefined) {
+      return `#${index}`;
     }
 
-    // Comparing context and contextual tuples is the slow part, so only do it for checks that
-    // share a final relation, user and object with another check.
-    if (counts.get(key) === 1) {
-      return key;
+    // Keying contexts is the slow part, so only do it for checks that share a final relation, user
+    // and object with another check.
+    if (counts.get(fields) === 1) {
+      return fields;
     }
 
     // A check whose values can't be compared is a group of its own.
-    return JSON.stringify([key, comparisonKey(checks[index]) ?? index]);
+    return keys.check(checks[index], fields, tuples) ?? `${fields}#${index}`;
   });
 }
 
 /**
  * Builds the groups, each from its members' indexes, and gives merged groups their IDs.
  */
-function buildGroups(checks: readonly Check[], finals: readonly (string | undefined)[], groups: number[][]): Group[] {
+function buildGroups(checks: readonly Check[], plans: readonly Plan[], groups: number[][]): Group[] {
   const callerIds = new Set(checks.map((check) => check.correlationId));
   let next = 1;
 
   return groups.map((members) => {
     const first = checks[members[0]];
-    const final = finals[members[0]];
+    const final = plans[members[0]].final;
 
     if (final === undefined) {
       return { correlationId: first.correlationId, relation: first.relation, members, asIs: true };
@@ -182,70 +195,6 @@ function buildGroups(checks: readonly Check[], finals: readonly (string | undefi
 
     return { correlationId, relation: final, members, asIs: false };
   });
-}
-
-/**
- * Returns whether a check must be sent as is because of its contextual tuples: there are more than
- * the server accepts, they repeat a user, relation and object, whatever their conditions, or they
- * might not be sent the way they look here. That's anything but a plain list of plain tuples with plain conditions, as a getter,
- * toJSON or class could change what's sent, even into repeated tuples.
- */
-function tuplesSentAsIs(check: Check): boolean {
-  try {
-    // Read without calling a getter, which could throw or return something else when it's sent.
-    // A getter is NOT_DATA, which isn't a list.
-    const tuples = readData(check, "contextualTuples");
-    if (tuples === undefined || tuples === null) {
-      return false;
-    }
-
-    const keys = tupleKeys(tuples);
-    return keys === undefined || keys.length > MAX_CONTEXTUAL_TUPLES || new Set(keys).size !== keys.length;
-  } catch {
-    // A proxy that threw while it was read.
-    return true;
-  }
-}
-
-/**
- * Returns the user, relation and object of each tuple, or undefined if the tuples aren't a plain
- * list of plain tuples with plain conditions, read without calling a getter.
- */
-function tupleKeys(tuples: unknown): string[] | undefined {
-  if (!isPlainList(tuples)) {
-    return undefined;
-  }
-
-  const keys: string[] = [];
-  for (let index = 0; index < tuples.length; index++) {
-    const tuple = readData(tuples, String(index));
-    if (!isPlainObject(tuple) || !isPlainCondition(readData(tuple, "condition"))) {
-      return undefined;
-    }
-
-    // NOT_DATA isn't a string either.
-    const fields = [readData(tuple, "user"), readData(tuple, "relation"), readData(tuple, "object")];
-    if (fields.some((field) => typeof field !== "string")) {
-      return undefined;
-    }
-    keys.push(JSON.stringify(fields));
-  }
-
-  return keys;
-}
-
-/**
- * Returns whether a tuple's condition is absent, or a plain object whose name and context are
- * data properties. What's in the context is compared later, like a check's context.
- */
-function isPlainCondition(condition: unknown): boolean {
-  if (condition === undefined || condition === null) {
-    return true;
-  }
-
-  return (
-    isPlainObject(condition) && readData(condition, "name") !== NOT_DATA && readData(condition, "context") !== NOT_DATA
-  );
 }
 
 /**
