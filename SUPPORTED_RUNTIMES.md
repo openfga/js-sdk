@@ -12,10 +12,6 @@ The OpenFGA JavaScript SDK follows the upstream [Node.js release policy](https:/
 
 ### Support Details
 
-#### Security Releases
-
-The minimum recommended version for each release line is its latest [Node.js security release](https://nodejs.org/en/blog/vulnerability). Our CI/CD pipelines build, test and publish the SDK on these versions or newer patches of the same line, and we strongly recommend running the SDK on them as well. Earlier releases are affected by known vulnerabilities in the Node.js runtime. For example, Node.js 26 releases before 26.15.1 are affected by a [critical memory corruption vulnerability in `JSON.parse()`](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability) that can be triggered by untrusted JSON, and all releases before 22.24.0, 24.24.0 and 26.15.0 are affected by the [December 9, 2026 security releases](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases), including fixes to the bundled OpenSSL used for HTTPS connections.
-
 #### Best-Effort Support
 
 We will make a best effort to maintain compatibility with Node.js versions that have reached End-of-Life (EOL), but **we will not test** against them in our CI/CD pipelines. This means you may be able to use the JS SDK with older versions of Node.js (with yarn you can use the `--ignore-engines` flag), but you may not be able to run tests (because many of our testing dependencies have dropped support for EOL versions).
