@@ -41,7 +41,7 @@ export class MergeMetrics {
   }
 
   /**
-   * @param count - The checks in a request the FGA API answered
+   * @param count - The checks in a request whose last attempt got an HTTP response from the FGA API
    */
   checksSent(count: number): void {
     this.record(TelemetryMetric.CounterBatchCheckChecksSent, TelemetryCounters.batchCheckChecksSent, count);

@@ -33,7 +33,7 @@ export class TelemetryCounters {
   static batchCheckChecksSent: TelemetryCounter = {
     name: "fga-client.batch_check.checks_sent",
     unit: "{check}",
-    description: "The number of checks sent by batchCheck with mergeEquivalentChecks on, counted when the FGA API answers each request.",
+    description: "The number of checks sent by batchCheck with mergeEquivalentChecks on, counted for each request whose last attempt got an HTTP response from the FGA API.",
   };
 
   static batchCheckMergeFallback: TelemetryCounter = {

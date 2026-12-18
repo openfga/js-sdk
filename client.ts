@@ -737,8 +737,8 @@ export class OpenFgaClient extends BaseAPI {
 
 
   /**
-   * Sends one BatchCheck request. With `metrics`, counts its checks once the FGA API answered, with results or an
-   * HTTP error, so a request that couldn't get a token or reach the server isn't counted.
+   * Sends one BatchCheck request. With `metrics`, counts its checks if its last attempt got an HTTP response from
+   * the FGA API. Earlier attempts don't count: a 500 and then a connection reset counts nothing.
    */
   private async singleBatchCheck(
     storeId: string,

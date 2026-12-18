@@ -1099,6 +1099,35 @@ describe("batchCheck with mergeEquivalentChecks", () => {
       expect(counters("fga-client.batch_check.checks_sent")).toHaveLength(0);
     });
 
+    const lastAttempts: [string, ("reset" | Reply | "results")[], number[]][] = [
+      ["a 500 and then results", [[500, {}], "results"], [2]],
+      ["a 500 and then a connection reset", [[500, {}], "reset"], []],
+      ["a connection reset and then a 400", ["reset", [400, { code: "validation_error", message: "invalid" }]], [2]],
+    ];
+    for (const [name, attempts, counted] of lastAttempts) {
+      it(`counts the checks only if the last attempt got a response: ${name}`, async () => {
+        const { client, configuration } = newClient();
+        const counters = countersRecorded(configuration);
+        nock.cleanAll();
+        nock(BASE_PATH).get(`/stores/${STORE_ID}/authorization-models/${MODEL_ID}`).reply(200, { authorization_model: MODEL });
+        for (const attempt of attempts) {
+          const reply = nock(BASE_PATH).post(`/stores/${STORE_ID}/batch-check`);
+          if (attempt === "reset") {
+            reply.replyWithError("connection reset");
+          } else if (attempt === "results") {
+            reply.reply(async (request: Request) => allowAll(await request.json() as BatchCheckRequest));
+          } else {
+            reply.reply(attempt[0], attempt[1]);
+          }
+        }
+
+        await merged(client, checks(), { retryParams: { maxRetry: 1, minWaitInMs: 1 } }).catch(() => undefined);
+
+        expect(nock.isDone()).toBe(true);
+        expect(counters("fga-client.batch_check.checks_sent").map((c) => c.value)).toEqual(counted);
+      });
+    }
+
     it("stops the requests after it, which aren't counted as sent", async () => {
       const { client, configuration } = newClient();
       const counters = countersRecorded(configuration);
