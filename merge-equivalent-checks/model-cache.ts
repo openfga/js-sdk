@@ -4,6 +4,11 @@
 export const MAX_MODELS = 32;
 
 /**
+ * How many failed reads a client keeps at most. When full, a new one is kept only if an expired one can go.
+ */
+export const MAX_FAILURES = 1_000;
+
+/**
  * Reads a model and works out the value to cache for it.
  */
 export type ModelReader<T> = (
@@ -22,6 +27,8 @@ export type ModelLookup<T> = { value: T; hit: boolean } | { error: unknown; hit:
 export interface ModelCacheOptions {
   /** How many models to keep. */
   maxModels?: number;
+  /** How many failed reads to keep at most. */
+  maxFailures?: number;
   /** How long to keep a failed read's error, in milliseconds. 0, the default, keeps nothing. */
   failureWindow?: (error: unknown) => number;
 }
@@ -43,10 +50,12 @@ export class ModelCache<T> {
   private readonly failures = new Map<string, Failure>();
   private readonly reads = new Map<string, Promise<T>>();
   private readonly maxModels: number;
+  private readonly maxFailures: number;
   private readonly failureWindow: (error: unknown) => number;
 
   constructor(private readonly read: ModelReader<T>, options: ModelCacheOptions = {}) {
     this.maxModels = options.maxModels ?? MAX_MODELS;
+    this.maxFailures = options.maxFailures ?? MAX_FAILURES;
     this.failureWindow = options.failureWindow ?? (() => 0);
   }
 
@@ -66,6 +75,7 @@ export class ModelCache<T> {
     if (failure && performance.now() < failure.until) {
       return { error: failure.error, hit: false, started: false };
     }
+    this.failures.delete(readKey);
 
     const shared = this.reads.get(readKey);
     const read = shared ?? this.startRead(key, readKey, storeId, authorizationModelId, headers);
@@ -88,6 +98,7 @@ export class ModelCache<T> {
       .then(() => this.read(storeId, authorizationModelId, headers))
       .then((value) => {
         this.store(key, value);
+        this.failures.delete(readKey);
         return value;
       }, (error) => {
         this.keepFailure(readKey, error);
@@ -98,19 +109,23 @@ export class ModelCache<T> {
     return read;
   }
 
-  // Keeps the error for its window, and drops the kept errors whose window has ended.
+  // Keeps the error for its window. When full, drops the expired ones first, and keeps nothing if none expired.
   private keepFailure(readKey: string, error: unknown): void {
     const window = this.failureWindow(error);
     if (window <= 0) {
       return;
     }
     const now = performance.now();
-    for (const [key, failure] of this.failures) {
-      if (failure.until <= now) {
-        this.failures.delete(key);
+    if (this.failures.size >= this.maxFailures) {
+      for (const [key, failure] of this.failures) {
+        if (failure.until <= now) {
+          this.failures.delete(key);
+        }
       }
     }
-    this.failures.set(readKey, { error, until: now + window });
+    if (this.failures.size < this.maxFailures) {
+      this.failures.set(readKey, { error, until: now + window });
+    }
   }
 
   private touch(key: string): T {

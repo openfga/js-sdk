@@ -1,6 +1,6 @@
 import { afterEach, describe, it, mock } from "node:test";
 
-import { MAX_MODELS, ModelCache, ModelLookup } from "../../merge-equivalent-checks/model-cache";
+import { MAX_FAILURES, MAX_MODELS, ModelCache, ModelLookup } from "../../merge-equivalent-checks/model-cache";
 import { expect } from "../helpers/expect";
 
 function deferred<T>() {
@@ -273,20 +273,73 @@ describe("ModelCache", () => {
     ]);
   });
 
-  it("drops the kept failures whose window has ended when it keeps a new one", async () => {
+  it("drops an expired kept failure when a lookup finds it", async () => {
+    const advance = mockClock();
+    const rateLimited = new Error("rate limited");
+    let reads = 0;
+    const cache = new ModelCache<string>(async () => {
+      reads++;
+      throw reads === 1 ? rateLimited : new Error("forbidden");
+    }, { failureWindow: (error) => (error === rateLimited ? 1_000 : 0) });
+
+    await cache.lookup("store", "model");
+    expect(cache["failures"].size).toBe(1);
+    advance(1_000);
+    await cache.lookup("store", "model");
+
+    expect(reads).toBe(2);
+    expect(cache["failures"].size).toBe(0);
+  });
+
+  it("drops a key's kept failure when its read succeeds", async () => {
+    const release = deferred<string>();
+    const cache = new ModelCache(() => release.promise, { failureWindow: () => 1_000 });
+
+    const lookup = cache.lookup("store", "model");
+    // A failure for the key that turns up while its read is in flight.
+    cache["failures"].set(JSON.stringify(["store", "model", []]), { error: new Error("old"), until: Infinity });
+    release.resolve("aliases");
+
+    expect(valueOf(await lookup)).toBe("aliases");
+    expect(cache["failures"].size).toBe(0);
+  });
+
+  for (const [maxFailures, kept] of [[2, ["b", "c"]], [3, ["a", "b", "c"]]] as const) {
+    it(`drops expired failures only when full, with room for ${maxFailures}`, async () => {
+      const advance = mockClock();
+      const cache = new ModelCache<string>(async () => {
+        throw new Error("rate limited");
+      }, { maxFailures, failureWindow: () => 1_000 });
+
+      await cache.lookup("a", "model");
+      advance(500);
+      await cache.lookup("b", "model");
+      advance(500);
+      await cache.lookup("c", "model");
+
+      expect([...cache["failures"].keys()].map((key) => JSON.parse(key)[0])).toEqual(kept);
+    });
+  }
+
+  it(`keeps at most ${MAX_FAILURES} failures, and no new one while none has expired`, async () => {
     const advance = mockClock();
     const cache = new ModelCache<string>(async () => {
       throw new Error("rate limited");
     }, { failureWindow: () => 1_000 });
-    const failures = () => [...cache["failures"].keys()].map((key) => JSON.parse(key)[0]);
+    const keyOf = (model: string) => JSON.stringify(["store", model, []]);
 
-    await cache.lookup("a", "model");
-    advance(500);
-    await cache.lookup("b", "model");
-    advance(500);
-    expect(failures()).toEqual(["a", "b"]);
-    await cache.lookup("c", "model");
+    for (let index = 0; index < MAX_FAILURES; index++) {
+      await cache.lookup("store", `${index}`);
+    }
+    advance(999);
+    await cache.lookup("store", "late");
 
-    expect(failures()).toEqual(["b", "c"]);
+    expect(cache["failures"].size).toBe(MAX_FAILURES);
+    expect(cache["failures"].has(keyOf("late"))).toBe(false);
+
+    advance(1);
+    await cache.lookup("store", "new");
+
+    expect([...cache["failures"].keys()]).toEqual([keyOf("new")]);
   });
 });
