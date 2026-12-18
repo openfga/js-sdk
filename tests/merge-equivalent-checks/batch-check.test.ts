@@ -185,6 +185,15 @@ function silenceWarnings() {
   return mock.method(console, "warn", () => undefined);
 }
 
+function errorOf(run: () => unknown): Error {
+  try {
+    run();
+  } catch (error) {
+    return error as Error;
+  }
+  throw new Error("didn't throw");
+}
+
 function countersRecorded(configuration: ClientConfiguration) {
   const counter = mock.method(configuration.telemetry.recorder, "counter", () => undefined as never);
   return (name: string) => counter.mock.calls
@@ -294,14 +303,15 @@ describe("batchCheck with mergeEquivalentChecks", () => {
       expect(response.result.map((r) => [r.correlationId, r.allowed])).toEqual([["a", true], ["b", true]]);
     });
 
-    it("keeps 0 and -0 apart, like the other SDKs", async () => {
+    it("merges 0 and -0, which JSON sends as 0", async () => {
       const { client } = newClient();
       const [a, b] = checks();
 
       const response = await merged(client, [{ ...a, context: { x: 0 } }, { ...b, context: { x: -0 } }]);
 
-      expect(server.sentChecks).toEqual([["a", "viewer"], ["b", "viewer"]]);
-      expect(response.checksSent).toBe(2);
+      expect(server.sentChecks).toEqual([["merged-1", "viewer"]]);
+      expect(server.sent[0].checks[0].context).toEqual({ x: 0 });
+      expect(response.checksSent).toBe(1);
     });
 
     it("doesn't merge a context that's a boxed primitive made to look like {}", async () => {
@@ -319,35 +329,60 @@ describe("batchCheck with mergeEquivalentChecks", () => {
       expect(response.result.map((r) => [r.correlationId, r.allowed])).toEqual([["a", true], ["b", false]]);
     });
 
-    it("sends a check whose contextual tuples serialize differently as is, and still merges the others", async () => {
+    it("compares and sends contextual tuples as their toJSON returns them", async () => {
       const { client } = newClient();
+      const tuple = { user: "user:anne", relation: "editor", object: "document:2" };
       const items = checks();
-      items[2].contextualTuples = {
-        tuple_keys: [],
-        toJSON: () => ({ tuple_keys: [{ user: "user:anne", relation: "viewer", object: "document:1" }] }),
-      } as ContextualTupleKeys;
-      server.answer = (item) => ({ allowed: item.correlation_id === "c" || item.tuple_key.relation === "viewer" });
+      items[1].contextualTuples = { tuple_keys: [tuple] };
+      items[2].contextualTuples = { tuple_keys: [], toJSON: () => ({ tuple_keys: [tuple] }) } as ContextualTupleKeys;
 
       const response = await merged(client, items);
 
-      expect(server.sentChecks).toEqual([["merged-1", "viewer"], ["c", "can_share"], ["d", "editor"]]);
-      expect(server.sent[0].checks[1].contextual_tuples).toEqual(
-        { tuple_keys: [{ user: "user:anne", relation: "viewer", object: "document:1" }] },
-      );
+      expect(server.sentChecks).toEqual([["a", "viewer"], ["merged-1", "viewer"], ["d", "editor"]]);
+      expect(server.sent[0].checks[1].contextual_tuples).toEqual({ tuple_keys: [tuple] });
       expect(response.checksSent).toBe(3);
-      expect(response.result.map((r) => [r.correlationId, r.allowed])).toEqual([["a", true], ["b", true], ["c", true], ["d", false]]);
+      expect(response.result[2].request).toBe(items[2]);
     });
 
-    it("sends a check with a getter as is, even when its value would merge, and still merges the others", async () => {
+    it("reads a getter once, and merges the value it returned", async () => {
       const { client } = newClient();
       const items = checks();
-      items[2] = Object.defineProperty({ ...items[2] }, "relation", { enumerable: true, get: () => "can_view" });
+      let reads = 0;
+      items[2] = Object.defineProperty({ ...items[2] }, "relation", {
+        enumerable: true,
+        get: () => {
+          reads++;
+          return "can_view";
+        },
+      });
 
       const response = await merged(client, items);
 
-      expect(server.sentChecks).toEqual([["merged-1", "viewer"], ["c", "can_view"], ["d", "editor"]]);
-      expect(response.checksSent).toBe(3);
+      expect(reads).toBe(1);
+      expect(server.sentChecks).toEqual(MERGED);
+      expect(response.checksSent).toBe(2);
       expect(response.result.map((r) => r.correlationId)).toEqual(["a", "b", "c", "d"]);
+    });
+
+    it("fails like the option off for a check JSON can't send, before reading the model", async () => {
+      const cycle: Record<string, unknown> = {};
+      cycle.self = cycle;
+
+      for (const context of [cycle, { n: 1n }]) {
+        const errors: unknown[] = [];
+        for (const mergeEquivalentChecks of [false, true]) {
+          const { client } = newClient();
+          const items = checks();
+          items[1].context = context;
+          errors.push(await rejection(client.batchCheck({ checks: items }, { mergeEquivalentChecks })));
+        }
+
+        expect(errors[1]).toBeInstanceOf(TypeError);
+        expect((errors[1] as Error).message).toBe((errors[0] as Error).message);
+        expect((errors[1] as Error).message).toBe(errorOf(() => JSON.stringify(context)).message);
+      }
+      expect(server.modelReads).toHaveLength(0);
+      expect(server.sent).toHaveLength(0);
     });
 
     it("sends a check on its own object's userset as is", async () => {
@@ -899,6 +934,22 @@ describe("batchCheck with mergeEquivalentChecks", () => {
 
       expect(response.checksSent).toBe(2);
       expect(response.result.map((r) => [r.correlationId, r.allowed])).toEqual([["a", true], ["b", true], ["c", true], ["d", false]]);
+    });
+
+    it("send each check as it was when the call started, even if the caller changes it during the model read", async () => {
+      const { client } = newClient();
+      const items = checks();
+      server.modelReply = () => {
+        items[0].context = { ip: "10.0.0.2" };
+        items[3].relation = "viewer";
+        return [200, { authorization_model: MODEL }];
+      };
+
+      const response = await merged(client, items);
+
+      expect(server.sentChecks).toEqual(MERGED);
+      expect(server.sent[0].checks.map((item) => item.context)).toEqual([undefined, undefined]);
+      expect(response.result[0].request).toBe(items[0]);
     });
 
     for (const moment of ["the model read", "the send"] as const) {

@@ -61,6 +61,7 @@ import {
   mergeEquivalentChecksEnabled,
   readAliases,
   requireAuthorizationModelId,
+  snapshotChecks,
   toBatchCheckItem,
   toSentItems,
   validateCorrelationIdFormat,
@@ -801,18 +802,17 @@ export class OpenFgaClient extends BaseAPI {
     const storeId = this.getStoreId(options)!;
     validateCorrelationIdFormat(checks);
     assignCorrelationIds(checks);
-    // Read before anything is awaited, so the IDs sent and reported are the ones just validated, even if the caller
-    // changes a check while this call waits.
-    const correlationIds = checks.map((check) => check.correlationId!);
     if (!checks.length) {
       return { result: [], checksSent: 0 };
     }
+    // Taken before anything is awaited, so a check the caller changes while this call waits is sent as it was.
+    const snapshot = snapshotChecks(checks);
 
     const metrics = new MergeMetrics(this.configuration.telemetry, storeId, authorizationModelId);
     const lookup = await this.modelCache.lookup(storeId, authorizationModelId, options.headers);
-    const groups = groupChecks(lookup, checks, correlationIds, metrics);
-    const responses = await this.sendBatchChecks(storeId, authorizationModelId, toSentItems(groups, checks), options, metrics);
-    return { result: expand(checks, correlationIds, groups, responses), checksSent: groups.length };
+    const groups = groupChecks(lookup, snapshot, metrics);
+    const responses = await this.sendBatchChecks(storeId, authorizationModelId, toSentItems(groups, snapshot), options, metrics);
+    return { result: expand(checks, snapshot, groups, responses), checksSent: groups.length };
   }
 
   /**

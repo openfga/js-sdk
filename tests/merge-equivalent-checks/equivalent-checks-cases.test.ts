@@ -1,6 +1,7 @@
 /**
  * Runs the shared equivalent-checks cases from openfga/language through the SDK: its checks are grouped as batchCheck
  * groups them, with the model's aliases from the cache, and the groups come back as the BatchCheck items it sends.
+ * The checks skip batchCheck's JSON snapshot, which would send -0 as 0 and so merge the cases that keep it apart.
  *
  * The cases file is copied from openfga/language. Run `make update-equivalent-checks-cases` to update it.
  */
@@ -74,12 +75,7 @@ describe("equivalent-checks cases", () => {
       const counter = mock.method(telemetry.recorder, "counter", () => undefined as never);
       const warn = mock.method(console, "warn", () => undefined);
 
-      const groups = groupChecks(
-        { value: new Aliases(testCase.model), hit: true },
-        items,
-        items.map((item) => item.correlationId!),
-        new MergeMetrics(telemetry, "store", "model"),
-      );
+      const groups = groupChecks({ value: new Aliases(testCase.model), hit: true }, items, new MergeMetrics(telemetry, "store", "model"));
       const sent = toSentItems(groups, items);
 
       // Sending them unmerged would warn and count a fallback.

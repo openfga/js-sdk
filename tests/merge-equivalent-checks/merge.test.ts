@@ -3,12 +3,11 @@ import { afterEach, describe, it, mock } from "node:test";
 
 import { Aliases, Group } from "../../internal/equivalent-checks";
 import {
-  checkSentAsCompared,
-  contextualTuplesSentAsCompared,
   expand,
   groupChecks,
   mergeEquivalentChecksEnabled,
   requireAuthorizationModelId,
+  snapshotChecks,
   toBatchCheckItem,
   toCheck,
   toSentItems,
@@ -66,11 +65,6 @@ function apiError<T>(ErrorType: new (err: AxiosError) => T, status: number, data
     response: { status, data, headers: {} },
     config: {},
   } as unknown as AxiosError);
-}
-
-// The checks' IDs, as batchCheck reads them before it waits for anything.
-function ids(items: ClientBatchCheckItem[]): string[] {
-  return items.map((item) => item.correlationId!);
 }
 
 function recordedMetrics() {
@@ -147,6 +141,74 @@ describe("validateCorrelationIdFormat", () => {
   }
 });
 
+describe("snapshotChecks", () => {
+  class TupleKeys {
+    constructor(public tuple_keys: TupleKey[]) {}
+  }
+
+  it("copies the fields of each check as JSON sends them, and reads each once", () => {
+    const tuple = { user: "user:anne", relation: "member", object: "team:eng" };
+    let relationReads = 0;
+    let tagReads = 0;
+    const context = Object.defineProperties({ zero: -0, skipped: () => 1 }, {
+      hidden: { value: true, enumerable: false },
+      [Symbol.toStringTag]: { get: () => String(++tagReads) },
+    });
+    const check = Object.defineProperty({
+      user: "user:anne",
+      object: "document:1",
+      correlationId: "a",
+      context,
+      contextualTuples: new TupleKeys([tuple]),
+      extra: true,
+    }, "relation", {
+      enumerable: true,
+      get: () => {
+        relationReads++;
+        return "viewer";
+      },
+    }) as unknown as ClientBatchCheckItem;
+    const withToJSON = { ...checks()[1], context: { toJSON: () => ({ ip: "10.0.0.2" }) } };
+
+    const snapshot = snapshotChecks([check, withToJSON]);
+
+    expect(snapshot).toEqual([
+      {
+        user: "user:anne",
+        relation: "viewer",
+        object: "document:1",
+        context: { zero: 0 },
+        contextualTuples: { tuple_keys: [tuple] },
+        correlationId: "a",
+      },
+      { user: "user:anne", relation: "can_view", object: "document:1", context: { ip: "10.0.0.2" }, correlationId: "b" },
+    ]);
+    expect(Object.getPrototypeOf(snapshot[0].contextualTuples)).toBe(Object.prototype);
+    expect(snapshot[0].contextualTuples!.tuple_keys[0]).not.toBe(tuple);
+    expect([relationReads, tagReads]).toEqual([1, 0]);
+  });
+
+  it("throws what JSON.stringify throws", () => {
+    const thrownBy = (run: () => unknown): Error => {
+      try {
+        run();
+      } catch (error) {
+        return error as Error;
+      }
+      throw new Error("didn't throw");
+    };
+    const cycle: Record<string, unknown> = {};
+    cycle.self = cycle;
+
+    for (const context of [cycle, { n: 1n }, Object.setPrototypeOf(Object(1n), null)]) {
+      const error = thrownBy(() => snapshotChecks([{ ...checks()[0], context }]));
+
+      expect(error).toBeInstanceOf(TypeError);
+      expect(error.message).toBe(thrownBy(() => JSON.stringify({ context })).message);
+    }
+  });
+});
+
 describe("toCheck", () => {
   it("passes context and contextual tuples as they are", () => {
     const tupleKeys = [{ user: "user:anne", relation: "member", object: "team:eng" }];
@@ -159,7 +221,7 @@ describe("toCheck", () => {
       contextualTuples: { tuple_keys: tupleKeys },
     };
 
-    const check = toCheck(item, item.correlationId!);
+    const check = toCheck(item);
 
     expect(check).toEqual({
       correlationId: "a",
@@ -176,8 +238,17 @@ describe("toCheck", () => {
   it("keeps no contextual tuples apart from an empty list", () => {
     const item = checks()[0];
 
-    expect(toCheck(item, item.correlationId!).contextualTuples).toBeUndefined();
-    expect(toCheck({ ...item, contextualTuples: { tuple_keys: [] } }, item.correlationId!).contextualTuples).toEqual([]);
+    expect(toCheck(item).contextualTuples).toBeUndefined();
+    expect(toCheck({ ...item, contextualTuples: null as unknown as ContextualTupleKeys }).contextualTuples).toBe(null);
+    expect(toCheck({ ...item, contextualTuples: { tuple_keys: [] } }).contextualTuples).toEqual([]);
+  });
+
+  it("passes contextual tuples whose tuple_keys isn't a list whole", () => {
+    for (const contextualTuples of [{}, { tuple_keys: null }, { tuple_keys: "x" }, "tuples"]) {
+      const item = { ...checks()[0], contextualTuples: contextualTuples as unknown as ContextualTupleKeys };
+
+      expect(toCheck(item).contextualTuples).toBe(contextualTuples);
+    }
   });
 });
 
@@ -198,26 +269,27 @@ describe("toSentItems", () => {
     expect(sent.contextual_tuples).toBe(items[1].contextualTuples);
   });
 
-  it("sends a check marked as is exactly as written", () => {
+  it("sends a check marked as is as written", () => {
     const items = checks();
 
     const sent = toSentItems([{ correlationId: "c", relation: "can_share", members: [2], asIs: true }], items);
 
     expect(sent).toEqual([toBatchCheckItem(items[2])]);
-    expect(sent[0].tuple_key.relation).toBe("can_share");
   });
 });
 
 describe("expand", () => {
-  it("copies each group's result to its checks, in the order of the checks", () => {
+  it("copies each group's result to its checks, in order, with the caller's check and the ID sent", () => {
     const items = checks();
+    const snapshot = snapshotChecks(items);
+    items[3].correlationId = "changed";
     const groups: Group[] = [
       { correlationId: "merged-1", relation: "viewer", members: [0, 2], asIs: false },
       { correlationId: "b", relation: "viewer", members: [1], asIs: false },
       { correlationId: "d", relation: "editor", members: [3], asIs: false },
     ];
 
-    const result = expand(items, ids(items), groups, [
+    const result = expand(items, snapshot, groups, [
       { d: { allowed: false } },
       { "merged-1": { allowed: true }, b: { allowed: false, error: { message: "boom" } } },
     ]);
@@ -236,10 +308,10 @@ describe("expand", () => {
     items[0].correlationId = "constructor";
     const groups: Group[] = [
       { correlationId: "merged-1", relation: "viewer", members: [1, 2], asIs: false },
-      ...unmerged(items, ids(items)).filter((group) => [0, 3].includes(group.members[0])),
+      ...unmerged(items).filter((group) => [0, 3].includes(group.members[0])),
     ];
 
-    const result = expand(items, ids(items), groups, [{ d: { allowed: true }, unknown: { allowed: true } }, undefined]);
+    const result = expand(items, items, groups, [{ d: { allowed: true }, unknown: { allowed: true } }, undefined]);
 
     expect(result.map((r) => [r.correlationId, r.allowed, r.error?.message])).toEqual([
       ["constructor", false, "No result returned for correlation_id (constructor)"],
@@ -250,112 +322,6 @@ describe("expand", () => {
   });
 });
 
-class TupleKeys {
-  constructor(public tuple_keys: TupleKey[]) {}
-}
-
-// Contextual tuples whose request JSON could differ from the `tuple_keys` Resolve compares.
-function unclearContextualTuples(tupleKeys: TupleKey[] = []): [string, ContextualTupleKeys, () => number][] {
-  let getterCalls = 0;
-  const withGetter = {} as ContextualTupleKeys;
-  Object.defineProperty(withGetter, "tuple_keys", {
-    enumerable: true,
-    get: () => {
-      getterCalls++;
-      return tupleKeys;
-    },
-  });
-  const hidden = {} as ContextualTupleKeys;
-  Object.defineProperty(hidden, "tuple_keys", { enumerable: false, value: tupleKeys });
-  const none = () => 0;
-  return [
-    ["a class instance", new TupleKeys(tupleKeys), none],
-    ["an object with toJSON", { tuple_keys: tupleKeys, toJSON: () => ({ tuple_keys: [] }) } as ContextualTupleKeys, none],
-    ["a getter for tuple_keys", withGetter, () => getterCalls],
-    ["a tuple_keys that isn't serialized", hidden, none],
-    ["another key", { tuple_keys: tupleKeys, extra: true } as ContextualTupleKeys, none],
-    ["a string", "tuples" as unknown as ContextualTupleKeys, none],
-  ];
-}
-
-// [v, v], where each v is [v, v] and so on `times` levels down to true: lists that share their items, so a small
-// value holds 2^times trues. The lists count the reads of their items in reads.count, and throw after 10 million, so
-// a walk that doesn't stop fails the test instead of hanging it.
-function sharedLists(times: number, reads: { count: number }): unknown {
-  let value: unknown = true;
-  for (let level = 0; level < times; level++) {
-    value = new Proxy([value, value], {
-      getOwnPropertyDescriptor(target, key) {
-        reads.count++;
-        if (reads.count > 10_000_000) {
-          throw new Error("read 10 million values");
-        }
-        return Reflect.getOwnPropertyDescriptor(target, key);
-      },
-    });
-  }
-  return value;
-}
-
-class CheckItem {
-  constructor(public user: string, public relation: string, public object: string, public correlationId: string) {}
-}
-
-// Checks that would merge with a, but whose fields could read differently when the request is built.
-function unclearChecks(): [string, ClientBatchCheckItem][] {
-  const plain = { user: "user:anne", relation: "can_view", object: "document:1", correlationId: "b" };
-  const withGetter = (field: keyof typeof plain | "context" | "contextualTuples") => {
-    const check: Record<string, unknown> = { ...plain };
-    const value = check[field];
-    delete check[field];
-    Object.defineProperty(check, field, { enumerable: true, get: () => value });
-    return check as unknown as ClientBatchCheckItem;
-  };
-  return [
-    ["a class instance", new CheckItem(plain.user, plain.relation, plain.object, plain.correlationId)],
-    ...(["user", "relation", "object", "correlationId", "context", "contextualTuples"] as const).map(
-      (field): [string, ClientBatchCheckItem] => [`a getter for ${field}`, withGetter(field)],
-    ),
-  ];
-}
-
-describe("checkSentAsCompared", () => {
-  it("is true for a plain check", () => {
-    expect(checkSentAsCompared(checks()[1])).toBe(true);
-    expect(checkSentAsCompared(Object.assign(Object.create(null), checks()[0]))).toBe(true);
-  });
-
-  for (const [name, check] of unclearChecks()) {
-    it(`is false for ${name}`, () => {
-      expect(checkSentAsCompared(check)).toBe(false);
-    });
-  }
-
-  it("is false for contextual tuples that aren't sent as compared", () => {
-    expect(checkSentAsCompared({ ...checks()[0], contextualTuples: new TupleKeys([]) })).toBe(false);
-  });
-});
-
-describe("contextualTuplesSentAsCompared", () => {
-  for (const [name, contextualTuples] of [
-    ["no contextual tuples", undefined],
-    ["null", null],
-    ["a plain object", { tuple_keys: [] }],
-    ["an object without a prototype", Object.assign(Object.create(null), { tuple_keys: [] })],
-    ["an empty object", {}],
-  ] as const) {
-    it(`is true for ${name}`, () => {
-      expect(contextualTuplesSentAsCompared(contextualTuples)).toBe(true);
-    });
-  }
-
-  for (const [name, contextualTuples] of unclearContextualTuples()) {
-    it(`is false for ${name}`, () => {
-      expect(contextualTuplesSentAsCompared(contextualTuples)).toBe(false);
-    });
-  }
-});
-
 describe("groupChecks", () => {
   it("groups the checks with the cached aliases", () => {
     const { metrics, recorded } = recordedMetrics();
@@ -364,7 +330,7 @@ describe("groupChecks", () => {
       { correlationId: "d", relation: "editor", members: [3], asIs: false },
     ];
 
-    const result = groupChecks({ value: aliasesResolvingTo(() => groups), hit: true }, checks(), ids(checks()), metrics);
+    const result = groupChecks({ value: aliasesResolvingTo(() => groups), hit: true }, checks(), metrics);
 
     expect(result).toBe(groups);
     const attributes = {
@@ -385,9 +351,9 @@ describe("groupChecks", () => {
     const { metrics, recorded } = recordedMetrics();
     const items = checks();
 
-    const result = groupChecks({ error: apiError(FgaApiRateLimitExceededError, 429), hit: false }, items, ids(items), metrics);
+    const result = groupChecks({ error: apiError(FgaApiRateLimitExceededError, 429), hit: false }, items, metrics);
 
-    expect(result).toEqual(unmerged(items, ids(items)));
+    expect(result).toEqual(unmerged(items));
     expect(recorded().map((metric) => [metric.name, metric.value, metric.attributes[TelemetryAttribute.HttpResponseStatusCode]])).toEqual([
       ["fga-client.model_cache.lookup", 1, undefined],
       ["fga-client.batch_check.merge_fallback", 1, 429],
@@ -403,7 +369,7 @@ describe("groupChecks", () => {
 
       let error: unknown;
       try {
-        groupChecks({ error: lookupError, hit: false }, checks(), ids(checks()), metrics);
+        groupChecks({ error: lookupError, hit: false }, checks(), metrics);
       } catch (err) {
         error = err;
       }
@@ -421,9 +387,9 @@ describe("groupChecks", () => {
       throw new Error("boom");
     });
 
-    const result = groupChecks({ value: aliases, hit: false }, items, ids(items), metrics);
+    const result = groupChecks({ value: aliases, hit: false }, items, metrics);
 
-    expect(result).toEqual(unmerged(items, ids(items)));
+    expect(result).toEqual(unmerged(items));
     expect(warn.mock.callCount()).toBe(1);
     expect(warn.mock.calls[0].arguments[0]).toBe("mergeEquivalentChecks: couldn't group the checks. Sending checks unmerged.");
     const fallback = recorded().find((metric) => metric.name === "fga-client.batch_check.merge_fallback");
@@ -437,210 +403,79 @@ describe("groupChecks", () => {
     const telemetry = new TelemetryConfiguration({});
     const counter = mock.method(telemetry.recorder, "counter", () => undefined as never);
 
-    groupChecks({ error: apiError(FgaApiRateLimitExceededError, 429), hit: false }, checks(), ids(checks()), new MergeMetrics(telemetry, STORE_ID, MODEL_ID));
+    groupChecks({ error: apiError(FgaApiRateLimitExceededError, 429), hit: false }, checks(), new MergeMetrics(telemetry, STORE_ID, MODEL_ID));
 
     expect(counter.mock.callCount()).toBe(0);
   });
 
-  describe("with contextual tuples the request could send differently", () => {
+  it("merges checks that JSON sends the same, whatever they were before", () => {
+    const { metrics } = recordedMetrics();
+    const [a, b, c, d] = checks();
+    class CheckItem {
+      context = { x: -0 };
+      constructor(public user: string, public relation: string, public object: string, public correlationId: string) {}
+    }
+    const items: ClientBatchCheckItem[] = [
+      { ...a, context: { x: 0 } },
+      new CheckItem(b.user, b.relation, b.object, b.correlationId!),
+      Object.defineProperty({ ...c, context: { toJSON: () => ({ x: 0 }) } }, "relation", { enumerable: true, get: () => c.relation }),
+      d,
+    ];
+
+    const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, snapshotChecks(items), metrics);
+
+    expect(groups).toEqual([
+      { correlationId: "merged-1", relation: "viewer", members: [0, 1, 2], asIs: false },
+      { correlationId: "d", relation: "editor", members: [3], asIs: false },
+    ]);
+  });
+
+  describe("with contextual tuples whose tuple_keys isn't a list", () => {
     const tupleKeys = [{ user: "user:anne", relation: "editor", object: "document:2" }];
 
     function withTuples(items: ClientBatchCheckItem[]): ClientBatchCheckItem[] {
       return items.map((item) => ({ ...item, context: undefined, contextualTuples: { tuple_keys: tupleKeys } }));
     }
 
-    for (const [name, contextualTuples, getterCalls] of unclearContextualTuples(tupleKeys)) {
-      it(`sends a check with ${name} as is, and still merges the others`, () => {
+    for (const contextualTuples of [{}, { tuple_keys: null }, { tuple_keys: "x" }, "tuples"]) {
+      it(`sends a check with ${JSON.stringify(contextualTuples)} as is, and still merges the others`, () => {
         const { metrics } = recordedMetrics();
         const items = withTuples(checks());
-        items[2].contextualTuples = contextualTuples;
+        items[2].contextualTuples = contextualTuples as unknown as ContextualTupleKeys;
 
-        const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, ids(items), metrics);
+        const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, metrics);
 
-        expect(getterCalls()).toBe(0);
         expect(groups).toEqual([
           { correlationId: "merged-1", relation: "viewer", members: [0, 1], asIs: false },
           { correlationId: "c", relation: "can_share", members: [2], asIs: true },
           { correlationId: "d", relation: "editor", members: [3], asIs: false },
         ]);
-        const sent = toSentItems(groups, items)[1];
-        expect([sent.correlation_id, sent.tuple_key.relation]).toEqual(["c", "can_share"]);
-        expect(sent.contextual_tuples).toBe(contextualTuples);
+        expect(toSentItems(groups, items)[1].contextual_tuples).toBe(contextualTuples);
       });
     }
-
-    it("takes a check sent as is out of a merged group, and the check left alone keeps its ID", () => {
-      const { metrics } = recordedMetrics();
-      const items = withTuples(checks().slice(0, 3));
-      items[1].contextualTuples = { ...items[1].contextualTuples!, toJSON: () => ({}) } as ContextualTupleKeys;
-      const aliases = aliasesResolvingTo(() => [
-        { correlationId: "merged-1", relation: "viewer", members: [0, 1], asIs: false },
-        { correlationId: "merged-2", relation: "viewer", members: [2], asIs: false },
-      ]);
-
-      const groups = groupChecks({ value: aliases, hit: true }, items, ids(items), metrics);
-
-      expect(groups).toEqual([
-        { correlationId: "a", relation: "viewer", members: [0], asIs: false },
-        { correlationId: "b", relation: "can_view", members: [1], asIs: true },
-        { correlationId: "merged-2", relation: "viewer", members: [2], asIs: false },
-      ]);
-    });
-
-    it("takes a check sent as is out of a merged group, and the rest of the group stays merged", () => {
-      const { metrics } = recordedMetrics();
-      const items = withTuples(checks().slice(0, 3));
-      items[1].contextualTuples = { ...items[1].contextualTuples!, toJSON: () => ({}) } as ContextualTupleKeys;
-      const aliases = aliasesResolvingTo(() => [
-        { correlationId: "merged-1", relation: "viewer", members: [0, 1, 2], asIs: false },
-      ]);
-
-      const groups = groupChecks({ value: aliases, hit: true }, items, ids(items), metrics);
-
-      expect(groups).toEqual([
-        { correlationId: "merged-1", relation: "viewer", members: [0, 2], asIs: false },
-        { correlationId: "b", relation: "can_view", members: [1], asIs: true },
-      ]);
-      // The merged check is built from a, not from the check sent as is.
-      expect(toSentItems(groups, items)[0].contextual_tuples).toBe(items[0].contextualTuples);
-    });
 
     it("never gives a merged group the ID of a check sent as is", () => {
       const { metrics } = recordedMetrics();
       const items = withTuples(checks());
-      items[3] = { ...items[3], correlationId: "merged-1", contextualTuples: new TupleKeys(tupleKeys) };
+      items[3] = { ...items[3], correlationId: "merged-1", contextualTuples: {} as ContextualTupleKeys };
 
-      const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, ids(items), metrics);
+      const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, metrics);
 
       expect(groups.map((group) => [group.correlationId, group.members])).toEqual([["merged-2", [0, 1, 2]], ["merged-1", [3]]]);
     });
   });
 
-  describe("with a context too big to compare", () => {
-    it("doesn't merge two identical contexts that hold 2^50 values through shared lists, and stops early", () => {
-      const { metrics } = recordedMetrics();
-      const reads = { count: 0 };
-      const [a, b, c] = checks().map((item) => ({ ...item, context: undefined }));
-      const items: ClientBatchCheckItem[] = [
-        { ...a, context: { x: sharedLists(50, reads) } },
-        { ...b, context: { x: sharedLists(50, reads) } },
-        c,
-        { ...a, correlationId: "d" },
-      ];
-
-      const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, ids(items), metrics);
-
-      expect(groups.map((group) => [group.correlationId, group.relation, group.members])).toEqual([
-        ["a", "viewer", [0]],
-        ["b", "viewer", [1]],
-        ["merged-1", "viewer", [2, 3]],
-      ]);
-      expect(reads.count).toBeLessThan(1_000_000);
-    });
-  });
-
-  describe("with a context that looks like an empty object but isn't one", () => {
-    // Checks a, b and c are all the viewer relation. b gets `context`, before or after a, and a and c get an empty
-    // context, which still merges.
-    function withContext(context: object, first: boolean): ClientBatchCheckItem[] {
-      const [a, b, c] = checks();
-      const odd = { ...b, context };
-      const empty = [{ ...a, context: {} }, { ...c, context: {} }];
-      return first ? [odd, ...empty] : [empty[0], odd, empty[1]];
-    }
-
-    function grouped(items: ClientBatchCheckItem[]): [string, number[], boolean][] {
-      const { metrics } = recordedMetrics();
-      const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, ids(items), metrics);
-      return groups.map((group) => [group.correlationId, group.members, group.asIs]);
-    }
-
-    const unmergedOdd = (first: boolean): [string, number[], boolean][] =>
-      first ? [["b", [0], false], ["merged-1", [1, 2], false]] : [["merged-1", [0, 2], false], ["b", [1], false]];
-
-    for (const [name, prototype] of [["a null prototype", null], ["Object.prototype", Object.prototype]] as const) {
-      for (const first of [false, true]) {
-        it(`doesn't merge a boxed BigInt with ${name} with {}, ${first ? "before" : "after"} it`, () => {
-          // It has no members and Object.prototype.toString shows "[object Object]", but the request can't send it.
-          const box: object = Object.setPrototypeOf(Object(1n), prototype);
-          expect(() => JSON.stringify({ context: box })).toThrow(TypeError);
-
-          expect(grouped(withContext(box, first))).toEqual(unmergedOdd(first));
-        });
-      }
-    }
-
-    for (const first of [false, true]) {
-      it(`doesn't merge a context with a Symbol.toStringTag getter with {}, ${first ? "before" : "after"} it, and never calls the getter`, () => {
-        let calls = 0;
-        const tagged = Object.defineProperty({}, Symbol.toStringTag, {
-          get: () => {
-            calls++;
-            return "Object";
-          },
-        });
-
-        expect(grouped(withContext(tagged, first))).toEqual(unmergedOdd(first));
-        expect(calls).toBe(0);
-      });
-    }
-  });
-
-  describe("with contextual tuples Resolve can't read or compare", () => {
+  it("doesn't merge checks whose contextual tuple has a condition name that isn't a string", () => {
+    const { metrics } = recordedMetrics();
     const tuple = { user: "user:anne", relation: "editor", object: "document:2" };
+    const contextualTuples = { tuple_keys: [{ ...tuple, condition: { name: 5 as unknown as string } }] };
+    const items: ClientBatchCheckItem[] = checks().slice(0, 2).map((item) => ({ ...item, context: undefined, contextualTuples }));
 
-    it("sends a check as is when reading its contextual tuples throws, and still merges the others", () => {
-      const { metrics } = recordedMetrics();
-      const items: ClientBatchCheckItem[] = checks().map((item) => ({
-        ...item,
-        context: undefined,
-        contextualTuples: { tuple_keys: [tuple] },
-      }));
-      const throwing = new Proxy([tuple], {
-        getPrototypeOf() {
-          throw new Error("boom");
-        },
-      });
-      items[2] = { ...items[2], contextualTuples: { tuple_keys: throwing } };
+    const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, metrics);
 
-      const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, ids(items), metrics);
-
-      expect(groups.map((group) => [group.correlationId, group.members, group.asIs])).toEqual([
-        ["merged-1", [0, 1], false],
-        ["c", [2], true],
-        ["d", [3], false],
-      ]);
-    });
-
-    it("doesn't merge checks whose contextual tuple has a condition name that isn't a string", () => {
-      const { metrics } = recordedMetrics();
-      const contextualTuples = { tuple_keys: [{ ...tuple, condition: { name: 5 as unknown as string } }] };
-      const items: ClientBatchCheckItem[] = checks().slice(0, 2).map((item) => ({ ...item, context: undefined, contextualTuples }));
-
-      const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, ids(items), metrics);
-
-      expect(groups.map((group) => [group.correlationId, group.relation, group.members, group.asIs])).toEqual([
-        ["a", "viewer", [0], false],
-        ["b", "viewer", [1], false],
-      ]);
-    });
-  });
-
-  describe("with a check the request could read differently", () => {
-    for (const [name, check] of unclearChecks()) {
-      it(`sends a check with ${name} as is, and still merges the others`, () => {
-        const { metrics } = recordedMetrics();
-        const items: ClientBatchCheckItem[] = checks().map((item) => ({ ...item, context: undefined }));
-        items[1] = check;
-
-        const groups = groupChecks({ value: new Aliases(MODEL), hit: true }, items, ids(items), metrics);
-
-        expect(groups.map((group) => [group.correlationId, group.members, group.asIs])).toEqual([
-          ["merged-1", [0, 2], false],
-          ["b", [1], true],
-          ["d", [3], false],
-        ]);
-      });
-    }
+    expect(groups.map((group) => [group.correlationId, group.relation, group.members, group.asIs])).toEqual([
+      ["a", "viewer", [0], false],
+      ["b", "viewer", [1], false],
+    ]);
   });
 });
