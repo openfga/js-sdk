@@ -707,6 +707,23 @@ describe("batchCheck with mergeEquivalentChecks", () => {
       });
     }
 
+    it("keeps a failed read only for calls with the same Authorization header", async () => {
+      silenceWarnings();
+      const { client } = newClient();
+      mockClock();
+      server.modelReply = () => {
+        const { headers } = server.modelReads[server.modelReads.length - 1];
+        return headers.get("authorization") === "Bearer a" ? [429, {}, { "Retry-After": "30" }] : [200, { authorization_model: MODEL }];
+      };
+
+      const a = await merged(client, checks(), { headers: { Authorization: "Bearer a" } });
+      const b = await merged(client, checks(), { headers: { Authorization: "Bearer b" } });
+
+      expect([a.checksSent, b.checksSent]).toEqual([4, 2]);
+      expect(server.modelReads.map((read) => read.headers.get("authorization"))).toEqual(["Bearer a", "Bearer b"]);
+      expect(server.sentChecks).toEqual([...UNMERGED, ...MERGED]);
+    });
+
     // A timeout fails the same way: an error without a response.
     it("sends the checks unmerged on a network error", async () => {
       const warn = silenceWarnings();

@@ -183,34 +183,46 @@ describe("ModelCache", () => {
     expect(lookups.map(valueOf)).toEqual([undefined, "aliases", undefined, "aliases", "aliases"]);
   });
 
-  it("keeps a failed read's error for its failure window, for every lookup, then reads again", async () => {
+  it("keeps a failed read's error for its failure window, for the same Authorization header, then reads again", async () => {
     const advance = mockClock();
     const error = new Error("rate limited");
-    let reads = 0;
-    const cache = new ModelCache(async () => {
-      reads++;
-      if (reads === 1) {
+    const reads: (string | undefined)[] = [];
+    const cache = new ModelCache(async (store, _model, headers) => {
+      reads.push(headers?.Authorization);
+      if (store === "store" && headers?.Authorization === "Bearer a") {
         throw error;
       }
       return "aliases";
     }, { failureWindow: (failure) => (failure === error ? 1_000 : 0) });
 
-    const first = await cache.lookup("store", "model");
+    const first = await cache.lookup("store", "model", { Authorization: "Bearer a" });
     advance(999);
-    const inWindow = await cache.lookup("store", "model", { Authorization: "Bearer other" });
-    const otherModel = await cache.lookup("store", "other");
+    const inWindow = await cache.lookup("store", "model", { authorization: "Bearer a" });
+    expect(reads).toEqual(["Bearer a"]);
     advance(1);
-    const after = await cache.lookup("store", "model");
+    const after = await cache.lookup("store", "model", { Authorization: "Bearer a" });
 
-    expect([errorOf(first), errorOf(inWindow)]).toEqual([error, error]);
+    expect([errorOf(first), errorOf(inWindow), errorOf(after)]).toEqual([error, error, error]);
     expect(inWindow.hit).toBe(false);
-    expect(valueOf(otherModel)).toBe("aliases");
-    expect(valueOf(after)).toBe("aliases");
-    expect(reads).toBe(3);
-    expect(await cache.lookup("store", "model")).toEqual({ value: "aliases", hit: true });
+    expect(reads).toEqual(["Bearer a", "Bearer a"]);
   });
 
-  it("never replaces a value another read cached meanwhile with a failure", async () => {
+  it("doesn't give a kept failure to a lookup with another Authorization header", async () => {
+    mockClock();
+    const error = new Error("rate limited");
+    const cache = new ModelCache(async (_store, _model, headers) => {
+      if (headers?.Authorization === "Bearer a") {
+        throw error;
+      }
+      return "aliases";
+    }, { failureWindow: () => 1_000 });
+
+    expect(errorOf(await cache.lookup("store", "model", { Authorization: "Bearer a" }))).toBe(error);
+    expect(await cache.lookup("store", "model", { Authorization: "Bearer b" })).toEqual({ value: "aliases", hit: false });
+    expect(await cache.lookup("store", "model", { Authorization: "Bearer a" })).toEqual({ value: "aliases", hit: true });
+  });
+
+  it("checks a cached model before any kept failure", async () => {
     const good = deferred<string>();
     const bad = deferred<string>();
     const cache = new ModelCache(
@@ -225,6 +237,39 @@ describe("ModelCache", () => {
     bad.reject(new Error("rate limited"));
 
     expect(errorOf(await badLookup)).toBeInstanceOf(Error);
-    expect(await cache.lookup("store", "model")).toEqual({ value: "aliases", hit: true });
+    expect(await cache.lookup("store", "model", { Authorization: "bad" })).toEqual({ value: "aliases", hit: true });
+  });
+
+  it("never drops a cached model for a kept failure", async () => {
+    mockClock();
+    const cache = new ModelCache(async (store) => {
+      if (store !== "a") {
+        throw new Error("rate limited");
+      }
+      return "aliases";
+    }, { maxModels: 1, failureWindow: () => 1_000 });
+
+    await cache.lookup("a", "model");
+    await cache.lookup("b", "model");
+    await cache.lookup("c", "model");
+
+    expect((await cache.lookup("a", "model")).hit).toBe(true);
+  });
+
+  it("drops the kept failures whose window has ended when it keeps a new one", async () => {
+    const advance = mockClock();
+    const cache = new ModelCache<string>(async () => {
+      throw new Error("rate limited");
+    }, { failureWindow: () => 1_000 });
+    const failures = () => [...cache["failures"].keys()].map((key) => JSON.parse(key)[0]);
+
+    await cache.lookup("a", "model");
+    advance(500);
+    await cache.lookup("b", "model");
+    advance(500);
+    expect(failures()).toEqual(["a", "b"]);
+    await cache.lookup("c", "model");
+
+    expect(failures()).toEqual(["b", "c"]);
   });
 });

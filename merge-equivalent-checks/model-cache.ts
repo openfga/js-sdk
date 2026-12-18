@@ -25,18 +25,20 @@ export interface ModelCacheOptions {
   failureWindow?: (error: unknown) => number;
 }
 
-// A cached value, or a failed read's error kept until `until` (from performance.now).
-type Entry<T> = { value: T } | { error: unknown; until: number };
+// A failed read's error, kept until `until` (from performance.now).
+type Failure = { error: unknown; until: number };
 
 /**
  * An in-memory cache of values worked out from authorization models, used by batchCheck's
  * `mergeEquivalentChecks` option.
  *
  * A model never changes once it's written, so a cached value never goes stale. A failed read's error is kept for
- * its failure window, if any. Overlapping lookups with the same Authorization header share one read.
+ * its failure window, if any. Reads and kept failures are per Authorization header; cached values aren't.
  */
 export class ModelCache<T> {
-  private readonly entries = new Map<string, Entry<T>>();
+  private readonly values = new Map<string, T>();
+  // Kept apart from the values, so they never take a cached model's place.
+  private readonly failures = new Map<string, Failure>();
   private readonly reads = new Map<string, Promise<T>>();
   private readonly maxModels: number;
   private readonly failureWindow: (error: unknown) => number;
@@ -52,17 +54,17 @@ export class ModelCache<T> {
    */
   async lookup(storeId: string, authorizationModelId: string, headers?: Record<string, string>): Promise<ModelLookup<T>> {
     const key = JSON.stringify([storeId, authorizationModelId]);
-    const entry = this.entries.get(key);
-    if (entry && "value" in entry) {
-      this.store(key, entry);
-      return { value: entry.value, hit: true };
-    }
-    if (entry && performance.now() < entry.until) {
-      return { error: entry.error, hit: false };
+    if (this.values.has(key)) {
+      return { value: this.touch(key), hit: true };
     }
 
-    // Calls with other credentials don't share the read, so a call never gets another call's 401 or 403.
+    // Calls with other credentials share neither a read nor a kept failure, so a call never gets another's error.
     const readKey = JSON.stringify([storeId, authorizationModelId, authorizationOf(headers)]);
+    const failure = this.failures.get(readKey);
+    if (failure && performance.now() < failure.until) {
+      return { error: failure.error, hit: false };
+    }
+
     const read = this.reads.get(readKey) ?? this.startRead(key, readKey, storeId, authorizationModelId, headers);
     try {
       return { value: await read, hit: false };
@@ -82,10 +84,10 @@ export class ModelCache<T> {
     const read = Promise.resolve()
       .then(() => this.read(storeId, authorizationModelId, headers))
       .then((value) => {
-        this.store(key, { value });
+        this.store(key, value);
         return value;
       }, (error) => {
-        this.storeFailure(key, error);
+        this.keepFailure(readKey, error);
         throw error;
       })
       .finally(() => this.reads.delete(readKey));
@@ -93,23 +95,35 @@ export class ModelCache<T> {
     return read;
   }
 
-  private storeFailure(key: string, error: unknown): void {
+  // Keeps the error for its window, and drops the kept errors whose window has ended.
+  private keepFailure(readKey: string, error: unknown): void {
     const window = this.failureWindow(error);
-    const cached = this.entries.get(key);
-    // Never replaces a value another call's read cached meanwhile.
-    if (window > 0 && !(cached && "value" in cached)) {
-      this.store(key, { error, until: performance.now() + window });
+    if (window <= 0) {
+      return;
     }
+    const now = performance.now();
+    for (const [key, failure] of this.failures) {
+      if (failure.until <= now) {
+        this.failures.delete(key);
+      }
+    }
+    this.failures.set(readKey, { error, until: now + window });
   }
 
-  private store(key: string, entry: Entry<T>): void {
-    this.entries.delete(key);
-    this.entries.set(key, entry);
-    for (const oldest of this.entries.keys()) {
-      if (this.entries.size <= this.maxModels) {
+  private touch(key: string): T {
+    const value = this.values.get(key) as T;
+    this.store(key, value);
+    return value;
+  }
+
+  private store(key: string, value: T): void {
+    this.values.delete(key);
+    this.values.set(key, value);
+    for (const oldest of this.values.keys()) {
+      if (this.values.size <= this.maxModels) {
         break;
       }
-      this.entries.delete(oldest);
+      this.values.delete(oldest);
     }
   }
 }
