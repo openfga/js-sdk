@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 env:
-  TARGET_NODE_VERSION: '24.x'
+  TARGET_NODE_VERSION: '^24.24.0'
 
 jobs:
   build-and-test:
@@ -18,7 +18,9 @@ jobs:
 
     strategy:
       matrix:
-        node-version: [22.x, 24.x, 26.x]
+        # Semver ranges set a security-patched floor for each supported major (see SUPPORTED_RUNTIMES.md).
+        # setup-node downloads the latest matching patch when the runner's cached Node.js is older.
+        node-version: ['^22.24.0', '^24.24.0', '^26.15.1']
 
     steps:
       - name: Harden the runner (Audit all outbound calls)
