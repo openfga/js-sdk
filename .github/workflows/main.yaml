@@ -44,6 +44,7 @@ jobs:
         run: npm ci
 
       - name: Lint Check
+        if: matrix.node-version == env.TARGET_NODE_VERSION
         run: npm run lint
 
       - name: Build
