@@ -1,19 +1,15 @@
-import * as nock from "nock";
+import nock from "nock";
+import { describe, it } from "node:test";
 import { OpenFgaClient, UserClientConfigurationParams } from "../index";
 import { baseConfig } from "./helpers/default-config";
 import { CredentialsMethod } from "../credentials";
-
-nock.disableNetConnect();
+import { expect } from "./helpers/expect";
 
 describe("Header Functionality Tests", () => {
   const testConfig: UserClientConfigurationParams = {
     ...baseConfig,
     credentials: { method: CredentialsMethod.None }
   };
-
-  afterEach(() => {
-    nock.cleanAll();
-  });
 
   describe("Default headers from client configuration", () => {
     it("should send default headers from baseOptions on all requests", async () => {
@@ -28,13 +24,13 @@ describe("Header Functionality Tests", () => {
         }
       });
 
-      const scope = nock(testConfig.apiUrl!)
+      nock(testConfig.apiUrl!)
         .post(`/stores/${testConfig.storeId}/check`)
-        .reply(function() {
+        .reply((request: Request) => {
           // Verify all default headers are present
-          expect(this.req.headers["x-default-header"]).toBe("default-value");
-          expect(this.req.headers["x-client-id"]).toBe("test-client-123");
-          expect(this.req.headers["x-api-version"]).toBe("v1.0");
+          expect(request.headers.get("x-default-header")).toBe("default-value");
+          expect(request.headers.get("x-client-id")).toBe("test-client-123");
+          expect(request.headers.get("x-api-version")).toBe("v1.0");
           return [200, { allowed: true }];
         });
 
@@ -43,8 +39,6 @@ describe("Header Functionality Tests", () => {
         relation: "reader",
         object: "document:test"
       });
-
-      expect(scope.isDone()).toBe(true);
     });
 
     it("should send default headers on multiple different API calls", async () => {
@@ -58,18 +52,18 @@ describe("Header Functionality Tests", () => {
       });
 
       // Test check endpoint
-      const checkScope = nock(testConfig.apiUrl!)
+      nock(testConfig.apiUrl!)
         .post(`/stores/${testConfig.storeId}/check`)
-        .reply(function() {
-          expect(this.req.headers["x-persistent-header"]).toBe("should-appear-everywhere");
+        .reply((request: Request) => {
+          expect(request.headers.get("x-persistent-header")).toBe("should-appear-everywhere");
           return [200, { allowed: true }];
         });
 
       // Test read endpoint
-      const readScope = nock(testConfig.apiUrl!)
+      nock(testConfig.apiUrl!)
         .post(`/stores/${testConfig.storeId}/read`)
-        .reply(function() {
-          expect(this.req.headers["x-persistent-header"]).toBe("should-appear-everywhere");
+        .reply((request: Request) => {
+          expect(request.headers.get("x-persistent-header")).toBe("should-appear-everywhere");
           return [200, { tuples: [] }];
         });
 
@@ -80,9 +74,6 @@ describe("Header Functionality Tests", () => {
       });
 
       await fgaClient.read({});
-
-      expect(checkScope.isDone()).toBe(true);
-      expect(readScope.isDone()).toBe(true);
     });
   });
 
@@ -90,11 +81,11 @@ describe("Header Functionality Tests", () => {
     it("should send per-request headers when specified", async () => {
       const fgaClient = new OpenFgaClient(testConfig);
 
-      const scope = nock(testConfig.apiUrl!)
+      nock(testConfig.apiUrl!)
         .post(`/stores/${testConfig.storeId}/check`)
-        .reply(function() {
-          expect(this.req.headers["x-request-header"]).toBe("request-value");
-          expect(this.req.headers["x-correlation-id"]).toBe("abc-123-def");
+        .reply((request: Request) => {
+          expect(request.headers.get("x-request-header")).toBe("request-value");
+          expect(request.headers.get("x-correlation-id")).toBe("abc-123-def");
           return [200, { allowed: true }];
         });
 
@@ -108,28 +99,26 @@ describe("Header Functionality Tests", () => {
           "X-Correlation-ID": "abc-123-def"
         }
       });
-
-      expect(scope.isDone()).toBe(true);
     });
 
     it("should only send per-request headers on the specific request", async () => {
       const fgaClient = new OpenFgaClient(testConfig);
 
       // First request with headers
-      const firstScope = nock(testConfig.apiUrl!)
+      nock(testConfig.apiUrl!)
         .post(`/stores/${testConfig.storeId}/check`)
-        .reply(function() {
-          expect(this.req.headers["x-first-request"]).toBe("first-value");
-          expect(this.req.headers["x-second-request"]).toBeUndefined();
+        .reply((request: Request) => {
+          expect(request.headers.get("x-first-request")).toBe("first-value");
+          expect(request.headers.get("x-second-request")).toBe(null);
           return [200, { allowed: true }];
         });
 
       // Second request with different headers
-      const secondScope = nock(testConfig.apiUrl!)
+      nock(testConfig.apiUrl!)
         .post(`/stores/${testConfig.storeId}/check`)
-        .reply(function() {
-          expect(this.req.headers["x-second-request"]).toBe("second-value");
-          expect(this.req.headers["x-first-request"]).toBeUndefined();
+        .reply((request: Request) => {
+          expect(request.headers.get("x-second-request")).toBe("second-value");
+          expect(request.headers.get("x-first-request")).toBe(null);
           return [200, { allowed: true }];
         });
 
@@ -152,9 +141,6 @@ describe("Header Functionality Tests", () => {
           "X-Second-Request": "second-value"
         }
       });
-
-      expect(firstScope.isDone()).toBe(true);
-      expect(secondScope.isDone()).toBe(true);
     });
   });
 
@@ -170,16 +156,16 @@ describe("Header Functionality Tests", () => {
         }
       });
 
-      const scope = nock(testConfig.apiUrl!)
+      nock(testConfig.apiUrl!)
         .post(`/stores/${testConfig.storeId}/check`)
-        .reply(function() {
+        .reply((request: Request) => {
           // Verify default headers are present
-          expect(this.req.headers["x-default-header"]).toBe("default-value");
-          expect(this.req.headers["x-client-name"]).toBe("test-client");
+          expect(request.headers.get("x-default-header")).toBe("default-value");
+          expect(request.headers.get("x-client-name")).toBe("test-client");
           
           // Verify per-request headers are present
-          expect(this.req.headers["x-request-id"]).toBe("req-123");
-          expect(this.req.headers["x-user-context"]).toBe("test-user");
+          expect(request.headers.get("x-request-id")).toBe("req-123");
+          expect(request.headers.get("x-user-context")).toBe("test-user");
           
           return [200, { allowed: true }];
         });
@@ -194,8 +180,6 @@ describe("Header Functionality Tests", () => {
           "X-User-Context": "test-user"
         }
       });
-
-      expect(scope.isDone()).toBe(true);
     });
 
     it("should merge headers from multiple sources correctly", async () => {
@@ -210,10 +194,10 @@ describe("Header Functionality Tests", () => {
         }
       });
 
-      const scope = nock(testConfig.apiUrl!)
+      nock(testConfig.apiUrl!)
         .post(`/stores/${testConfig.storeId}/check`)
-        .reply(function() {
-          const headers = this.req.headers;
+        .reply((request: Request) => {
+          const headers = Object.fromEntries(request.headers);
           
           // Default headers should be present
           expect(headers["x-source"]).toBe("default");
@@ -241,8 +225,6 @@ describe("Header Functionality Tests", () => {
           "X-Timestamp": "2023-10-01"
         }
       });
-
-      expect(scope.isDone()).toBe(true);
     });
   });
 
@@ -259,13 +241,13 @@ describe("Header Functionality Tests", () => {
         }
       });
 
-      const scope = nock(testConfig.apiUrl!)
+      nock(testConfig.apiUrl!)
         .post(`/stores/${testConfig.storeId}/check`)
-        .reply(function() {
+        .reply((request: Request) => {
           // Per-request headers should override default headers
-          expect(this.req.headers["x-environment"]).toBe("production");
-          expect(this.req.headers["x-priority"]).toBe("high");
-          expect(this.req.headers["x-shared-header"]).toBe("from-request");
+          expect(request.headers.get("x-environment")).toBe("production");
+          expect(request.headers.get("x-priority")).toBe("high");
+          expect(request.headers.get("x-shared-header")).toBe("from-request");
           
           return [200, { allowed: true }];
         });
@@ -281,8 +263,6 @@ describe("Header Functionality Tests", () => {
           "X-Shared-Header": "from-request"
         }
       });
-
-      expect(scope.isDone()).toBe(true);
     });
 
     it("should preserve non-overridden default headers", async () => {
@@ -297,15 +277,15 @@ describe("Header Functionality Tests", () => {
         }
       });
 
-      const scope = nock(testConfig.apiUrl!)
+      nock(testConfig.apiUrl!)
         .post(`/stores/${testConfig.storeId}/check`)
-        .reply(function() {
+        .reply((request: Request) => {
           // Non-overridden defaults should remain
-          expect(this.req.headers["x-keep-default"]).toBe("keep-this");
-          expect(this.req.headers["x-also-keep"]).toBe("also-keep-this");
+          expect(request.headers.get("x-keep-default")).toBe("keep-this");
+          expect(request.headers.get("x-also-keep")).toBe("also-keep-this");
           
           // Overridden header should have new value
-          expect(this.req.headers["x-override-this"]).toBe("new-value");
+          expect(request.headers.get("x-override-this")).toBe("new-value");
           
           return [200, { allowed: true }];
         });
@@ -319,8 +299,6 @@ describe("Header Functionality Tests", () => {
           "X-Override-This": "new-value"
         }
       });
-
-      expect(scope.isDone()).toBe(true);
     });
 
     it("should handle case-insensitive header overrides correctly", async () => {
@@ -333,11 +311,11 @@ describe("Header Functionality Tests", () => {
         }
       });
 
-      const scope = nock(testConfig.apiUrl!)
+      nock(testConfig.apiUrl!)
         .post(`/stores/${testConfig.storeId}/check`)
-        .reply(function() {
+        .reply((request: Request) => {
           // HTTP headers are case-insensitive, so request header should override default
-          const testHeaderValue = this.req.headers["x-test-header"];
+          const testHeaderValue = request.headers.get("x-test-header");
           
           // Per-request should win
           expect(testHeaderValue).toBe("request-value");
@@ -354,8 +332,6 @@ describe("Header Functionality Tests", () => {
           "x-test-header": "request-value"  // Different case
         }
       });
-
-      expect(scope.isDone()).toBe(true);
     });
   });
 
@@ -374,10 +350,10 @@ describe("Header Functionality Tests", () => {
         }
       });
 
-      const scope = nock(testConfig.apiUrl!)
+      nock(testConfig.apiUrl!)
         .post(`/stores/${testConfig.storeId}/check`)
-        .reply(function() {
-          const headers = this.req.headers;
+        .reply((request: Request) => {
+          const headers = Object.fromEntries(request.headers);
           
           // SDK enforces Content-Type for JSON APIs
           expect(headers["content-type"]).toBe("application/json");
@@ -393,8 +369,6 @@ describe("Header Functionality Tests", () => {
         relation: "reader",
         object: "document:test"
       });
-
-      expect(scope.isDone()).toBe(true);
     });
 
     it("does not allow Content-Type override via per-request headers", async () => {
@@ -402,12 +376,12 @@ describe("Header Functionality Tests", () => {
 
       const fgaClient = new OpenFgaClient(testConfig);
 
-      const scope = nock(testConfig.apiUrl!)
+      nock(testConfig.apiUrl!)
         .post(`/stores/${testConfig.storeId}/check`)
-        .reply(function() {
+        .reply((request: Request) => {
           // SDK always enforces Content-Type for JSON APIs
-          expect(this.req.headers["content-type"]).toBe("application/json");
-          expect(this.req.headers["x-custom-request"]).toBe("request-value");
+          expect(request.headers.get("content-type")).toBe("application/json");
+          expect(request.headers.get("x-custom-request")).toBe("request-value");
 
           return [200, { allowed: true }];
         });
@@ -422,8 +396,6 @@ describe("Header Functionality Tests", () => {
           "X-Custom-Request": "request-value"       // Custom headers still work
         }
       });
-
-      expect(scope.isDone()).toBe(true);
     });
 
     it("should set Content-Type to application/json by default", async () => {
@@ -439,10 +411,10 @@ describe("Header Functionality Tests", () => {
         }
       });
 
-      const scope = nock(testConfig.apiUrl!)
+      nock(testConfig.apiUrl!)
         .post(`/stores/${testConfig.storeId}/check`)
-        .reply(function() {
-          const headers = this.req.headers;
+        .reply((request: Request) => {
+          const headers = Object.fromEntries(request.headers);
           
           // SDK automatically sets Content-Type for JSON APIs
           expect(headers["content-type"]).toBe("application/json");
@@ -459,8 +431,6 @@ describe("Header Functionality Tests", () => {
         relation: "reader",
         object: "document:test"
       });
-
-      expect(scope.isDone()).toBe(true);
     });
 
     it("SDK enforces Content-Type and Accept regardless of baseOptions headers", async () => {
@@ -477,10 +447,10 @@ describe("Header Functionality Tests", () => {
         }
       });
 
-      const scope = nock(testConfig.apiUrl!)
+      nock(testConfig.apiUrl!)
         .post(`/stores/${testConfig.storeId}/check`)
-        .reply(function() {
-          const headers = this.req.headers;
+        .reply((request: Request) => {
+          const headers = Object.fromEntries(request.headers);
 
           // SDK enforces Content-Type and Accept for JSON APIs
           expect(headers["content-type"]).toBe("application/json");
@@ -497,8 +467,6 @@ describe("Header Functionality Tests", () => {
         relation: "reader",
         object: "document:test"
       });
-
-      expect(scope.isDone()).toBe(true);
     });
   });
 
@@ -511,12 +479,12 @@ describe("Header Functionality Tests", () => {
         }
       });
 
-      const scope = nock(testConfig.apiUrl!)
+      nock(testConfig.apiUrl!)
         .post(`/stores/${testConfig.storeId}/check`)
-        .reply(function() {
+        .reply((request: Request) => {
           // Should still have SDK headers
-          expect(this.req.headers["content-type"]).toBe("application/json");
-          expect(this.req.headers["user-agent"]).toMatch(/openfga-sdk/);
+          expect(request.headers.get("content-type")).toBe("application/json");
+          expect(request.headers.get("user-agent")).toMatch(/openfga-sdk/);
           
           return [200, { allowed: true }];
         });
@@ -526,8 +494,6 @@ describe("Header Functionality Tests", () => {
         relation: "reader",
         object: "document:test"
       });
-
-      expect(scope.isDone()).toBe(true);
     });
 
     it("should handle undefined baseOptions", async () => {
@@ -536,12 +502,12 @@ describe("Header Functionality Tests", () => {
         // No baseOptions specified
       });
 
-      const scope = nock(testConfig.apiUrl!)
+      nock(testConfig.apiUrl!)
         .post(`/stores/${testConfig.storeId}/check`)
-        .reply(function() {
+        .reply((request: Request) => {
           // Should still have SDK headers
-          expect(this.req.headers["content-type"]).toBe("application/json");
-          expect(this.req.headers["user-agent"]).toMatch(/openfga-sdk/);
+          expect(request.headers.get("content-type")).toBe("application/json");
+          expect(request.headers.get("user-agent")).toMatch(/openfga-sdk/);
           
           return [200, { allowed: true }];
         });
@@ -551,8 +517,6 @@ describe("Header Functionality Tests", () => {
         relation: "reader",
         object: "document:test"
       });
-
-      expect(scope.isDone()).toBe(true);
     });
 
     it("should handle empty per-request headers", async () => {
@@ -565,11 +529,11 @@ describe("Header Functionality Tests", () => {
         }
       });
 
-      const scope = nock(testConfig.apiUrl!)
+      nock(testConfig.apiUrl!)
         .post(`/stores/${testConfig.storeId}/check`)
-        .reply(function() {
+        .reply((request: Request) => {
           // Default headers should still be present
-          expect(this.req.headers["x-default"]).toBe("default-value");
+          expect(request.headers.get("x-default")).toBe("default-value");
           
           return [200, { allowed: true }];
         });
@@ -581,8 +545,6 @@ describe("Header Functionality Tests", () => {
       }, {
         headers: {}  // Empty headers object
       });
-
-      expect(scope.isDone()).toBe(true);
     });
 
     it("should handle special header values", async () => {
@@ -598,10 +560,10 @@ describe("Header Functionality Tests", () => {
         }
       });
 
-      const scope = nock(testConfig.apiUrl!)
+      nock(testConfig.apiUrl!)
         .post(`/stores/${testConfig.storeId}/check`)
-        .reply(function() {
-          const headers = this.req.headers;
+        .reply((request: Request) => {
+          const headers = Object.fromEntries(request.headers);
           
           expect(headers["x-empty-string"]).toBe("");
           expect(headers["x-number-value"]).toBe("123");
@@ -616,8 +578,6 @@ describe("Header Functionality Tests", () => {
         relation: "reader",
         object: "document:test"
       });
-
-      expect(scope.isDone()).toBe(true);
     });
 
     it("should handle large number of headers", async () => {
@@ -641,10 +601,10 @@ describe("Header Functionality Tests", () => {
         }
       });
 
-      const scope = nock(testConfig.apiUrl!)
+      nock(testConfig.apiUrl!)
         .post(`/stores/${testConfig.storeId}/check`)
-        .reply(function() {
-          const headers = this.req.headers;
+        .reply((request: Request) => {
+          const headers = Object.fromEntries(request.headers);
           
           // Verify a sample of default headers
           expect(headers["x-default-1"]).toBe("default-value-1");
@@ -666,8 +626,6 @@ describe("Header Functionality Tests", () => {
       }, {
         headers: requestHeaders
       });
-
-      expect(scope.isDone()).toBe(true);
     });
   });
 
@@ -683,24 +641,24 @@ describe("Header Functionality Tests", () => {
       });
 
       // Test multiple endpoints
-      const checkScope = nock(testConfig.apiUrl!)
+      nock(testConfig.apiUrl!)
         .post(`/stores/${testConfig.storeId}/check`)
-        .reply(function() {
-          expect(this.req.headers["x-consistent-header"]).toBe("always-present");
+        .reply((request: Request) => {
+          expect(request.headers.get("x-consistent-header")).toBe("always-present");
           return [200, { allowed: true }];
         });
 
-      const readScope = nock(testConfig.apiUrl!)
+      nock(testConfig.apiUrl!)
         .post(`/stores/${testConfig.storeId}/read`)
-        .reply(function() {
-          expect(this.req.headers["x-consistent-header"]).toBe("always-present");
+        .reply((request: Request) => {
+          expect(request.headers.get("x-consistent-header")).toBe("always-present");
           return [200, { tuples: [] }];
         });
 
-      const writeScope = nock(testConfig.apiUrl!)
+      nock(testConfig.apiUrl!)
         .post(`/stores/${testConfig.storeId}/write`)
-        .reply(function() {
-          expect(this.req.headers["x-consistent-header"]).toBe("always-present");
+        .reply((request: Request) => {
+          expect(request.headers.get("x-consistent-header")).toBe("always-present");
           return [200, {}];
         });
 
@@ -719,10 +677,6 @@ describe("Header Functionality Tests", () => {
           object: "document:test"
         }]
       });
-
-      expect(checkScope.isDone()).toBe(true);
-      expect(readScope.isDone()).toBe(true);
-      expect(writeScope.isDone()).toBe(true);
     });
   });
 });

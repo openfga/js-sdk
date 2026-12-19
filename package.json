@@ -1,6 +1,6 @@
 {
   "name": "@openfga/sdk",
-  "version": "0.9.3",
+  "version": "0.9.8",
   "description": "JavaScript and Node.js SDK for OpenFGA",
   "author": "OpenFGA",
   "keywords": [
@@ -17,28 +17,33 @@
   "scripts": {
     "build": "tsc --outDir dist/",
     "prepublishOnly": "rm -rf dist/ && npm run build",
-    "test": "jest --config ./tests/jest.config.js",
-    "lint": "eslint . --ext .ts",
-    "lint:fix": "eslint . --ext .ts --fix"
+    "pretest": "node ./tests/prepare-tests.mjs && tsc --project ./tests/tsconfig.spec.json",
+    "test": "node ./tests/run-tests.mjs",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix"
   },
   "dependencies": {
-    "@opentelemetry/api": "^1.9.0",
-    "axios": "^1.13.5",
+    "@opentelemetry/api": "^1.9.1",
+    "axios": "1.22.0",
     "jose": "5.10.0",
     "tiny-async-pool": "^2.1.0"
   },
   "devDependencies": {
-    "@types/jest": "30.0.0",
-    "@types/node": "^25.2.2",
+    "@types/node": "^26.6.6",
     "@types/tiny-async-pool": "^2.0.3",
-    "@typescript-eslint/eslint-plugin": "^8.55.0",
-    "@typescript-eslint/parser": "^8.55.0",
-    "eslint": "9.39.2",
-    "globals": "^17.3.0",
-    "jest": "30.2.0",
-    "nock": "^14.0.11",
-    "ts-jest": "29.4.6",
-    "typescript": "^5.9.3"
+    "@typescript-eslint/eslint-plugin": "^8.72.2",
+    "@typescript-eslint/parser": "^8.72.2",
+    "@typescript/native": "npm:typescript@7.1.0-beta",
+    "eslint": "^10.14.0",
+    "fast-check": "^4.11.0",
+    "globals": "^17.14.0",
+    "nock": "^15.0.6",
+    "typescript": "npm:@typescript/typescript6@^6.0.3"
+  },
+  "overrides": {
+    "brace-expansion": "^5.0.9",
+    "js-yaml": "^4.1.1",
+    "minimatch": "^11.0.1"
   },
   "files": [
     "CHANGELOG.md",

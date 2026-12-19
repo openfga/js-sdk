@@ -1,7 +1,56 @@
 # Changelog
 
 
-## [Unreleased](https://github.com/openfga/js-sdk/compare/v0.9.3...HEAD)
+## [0.9.8](https://github.com/openfga/js-sdk/compare/v0.9.7...v0.9.8) (2026-11-12)
+
+
+### Fixed
+
+* **deps:** update brace-expansion to patched version ([#488](https://github.com/openfga/js-sdk/issues/488)) ([d6d4035](https://github.com/openfga/js-sdk/commit/d6d4035903aa168e14fea14afdca801ce435090a))
+
+
+### Miscellaneous
+
+* release 0.9.8 ([3701afd](https://github.com/openfga/js-sdk/commit/3701afd2ad4d6e3475ae67a09bdb528e2bd8105a))
+
+
+### Security
+
+* Fixed [GHSA-7833-hg9v-mvxg](https://github.com/openfga/js-sdk/security/advisories/GHSA-7833-hg9v-mvxg), where the client secret could be exposed through the `requestData` property of errors raised for failed API and token requests. ([cbfce2e](https://github.com/openfga/js-sdk/commit/cbfce2ea5878979e1bca8164517c7e55fa5d4067))
+
+## [0.9.7](https://github.com/openfga/js-sdk/compare/v0.9.6...v0.9.7) (2026-08-18)
+
+### Changed
+
+* rework how nock is setup and used to harden tests ([#395](https://github.com/openfga/js-sdk/issues/395)) ([0d20683](https://github.com/openfga/js-sdk/commit/0d20683d6d6b9eb64d69be557239d62b5ae5a96d))
+
+
+### Documentation
+
+* update stated node version support ([#468](https://github.com/openfga/js-sdk/issues/468)) ([8ea3346](https://github.com/openfga/js-sdk/commit/8ea3346aa57fc4dce96203e0c8f7e674c9df04f6))
+
+
+## [0.9.6](https://github.com/openfga/js-sdk/compare/v0.9.5...v0.9.6) (2026-05-11)
+
+
+### Fixed
+
+* correctly set default retry params ([#394](https://github.com/openfga/js-sdk/issues/394)) ([6b03882](https://github.com/openfga/js-sdk/commit/6b03882)) , Thanks @kamilogorek
+* prevent token refresh thundering herd ([#333](https://github.com/openfga/js-sdk/issues/333)) ([025346f](https://github.com/openfga/js-sdk/commit/025346f))
+* stop mutating token refresh errors into auth errors ([#329](https://github.com/openfga/js-sdk/issues/329)) ([d5cbccb](https://github.com/openfga/js-sdk/commit/d5cbccb))
+
+## [0.9.5](https://github.com/openfga/js-sdk/compare/v0.9.4...v0.9.5) (2026-04-10)
+
+
+### Fixed
+
+* Correctly set authorization model id when calling batch checks ([#372](https://github.com/openfga/js-sdk/issues/372)) ([bbc8bde](https://github.com/openfga/js-sdk/commit/bbc8bdec04475b7707542b09be4e31fa9666dd2f))
+
+## v0.9.4
+
+### [v0.9.4](https://github.com/openfga/js-sdk/compare/v0.9.3...v0.9.4) (2026-03-31)
+
+- fix(deps): pin axios to 1.14.0 and fix brace-expansion audit vulnerability (#363) - [details](https://socket.dev/blog/axios-npm-package-compromised)
 
 ## v0.9.3
 

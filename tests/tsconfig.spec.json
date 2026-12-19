@@ -1,12 +1,21 @@
 {
   "extends": "../tsconfig.json",
   "compilerOptions": {
-    "types": ["jest", "node"],
-    "noEmit": true,
-    "rootDir": "../"
+    "types": ["node"],
+    "declaration": false,
+    "esModuleInterop": true,
+    "noEmit": false,
+    "outDir": "../.test-dist",
+    "rootDir": "../",
+    "sourceMap": true,
+    "inlineSources": true
   },
   "include": [
-    "../**/*.ts",
-    "./*.ts"
+    "../**/*.ts"
+  ],
+  "exclude": [
+    "../.test-dist",
+    "../dist",
+    "../node_modules"
   ]
 }
