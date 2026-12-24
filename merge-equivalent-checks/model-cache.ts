@@ -69,7 +69,8 @@ export class ModelCache<T> {
       return { value: this.touch(key), hit: true };
     }
 
-    // Calls with other credentials share neither a read nor a kept failure, so a call never gets another's error.
+    // Keyed by the Authorization header: calls with another one share neither a read nor a kept failure. Calls with
+    // the same one share both, even if other headers carry other credentials.
     const readKey = JSON.stringify([storeId, authorizationModelId, authorizationOf(headers)]);
     const failure = this.failures.get(readKey);
     if (failure && performance.now() < failure.until) {
