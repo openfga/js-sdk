@@ -182,8 +182,11 @@ async function rejection(promise: Promise<unknown>): Promise<unknown> {
 }
 
 
-function silenceWarnings() {
-  return mock.method(console, "warn", () => undefined);
+// Records every console call, so a test can check the SDK logs nothing.
+function recordLogs(): () => unknown[][] {
+  const methods = (["debug", "info", "log", "warn", "error"] as const)
+    .map((method) => mock.method(console, method, () => undefined));
+  return () => methods.flatMap((method) => method.mock.calls.map((call) => call.arguments));
 }
 
 // Freezes performance.now, which times the model cache's failure window, and returns a function that moves it on.
@@ -419,8 +422,8 @@ describe("batchCheck with mergeEquivalentChecks", () => {
       ["a relation that isn't an object", withCanShare("can_view")],
       ["a computedUserset relation that isn't a string", withCanShare({ computedUserset: { relation: 1 } })],
     ] as const) {
-      it(`sends the checks unmerged when the model has ${name}`, async () => {
-        const warn = silenceWarnings();
+      it(`sends the checks unmerged when the model has ${name}, and logs nothing`, async () => {
+        const logs = recordLogs();
         const { client, configuration } = newClient();
         const counters = countersRecorded(configuration);
         server.modelReply = () => [200, { authorization_model: model }];
@@ -435,10 +438,7 @@ describe("batchCheck with mergeEquivalentChecks", () => {
           ["c", false, undefined],
           ["d", false, undefined],
         ]);
-        expect(warn.mock.callCount()).toBe(1);
-        expect(warn.mock.calls[0].arguments[0]).toMatch(
-          new RegExp(`^mergeEquivalentChecks: couldn't read authorization model ${MODEL_ID} in store ${STORE_ID} \\(error: .+\\)\\. Sending checks unmerged\\.$`),
-        );
+        expect(logs()).toEqual([]);
         const fallbacks = counters("fga-client.batch_check.merge_fallback");
         expect(fallbacks).toHaveLength(1);
         expect(fallbacks[0].attributes[TelemetryAttribute.HttpResponseStatusCode]).toBeUndefined();
@@ -650,7 +650,7 @@ describe("batchCheck with mergeEquivalentChecks", () => {
     });
 
     it("sends unmerged instead of failing when another call's read failed on that call's own credentials", async () => {
-      const warn = silenceWarnings();
+      const logs = recordLogs();
       const { client, configuration } = newClient();
       const counters = countersRecorded(configuration);
       server.modelReply = () => {
@@ -669,7 +669,7 @@ describe("batchCheck with mergeEquivalentChecks", () => {
       expect(server.sentHeaders.map((headers) => headers.get("x-api-key"))).toEqual(["good"]);
       expect(counters("fga-client.batch_check.merge_fallback").map((c) => c.attributes[TelemetryAttribute.HttpResponseStatusCode]))
         .toEqual([401]);
-      expect(warn.mock.callCount()).toBe(0);
+      expect(logs()).toEqual([]);
 
       // Nothing was kept: the next call reads the model again, and merges.
       expect((await merged(client, checks(), { headers: { "X-Api-Key": "good" } })).checksSent).toBe(2);
@@ -698,8 +698,8 @@ describe("batchCheck with mergeEquivalentChecks", () => {
       ["a 503 with Retry-After: 600", [503, {}, { "Retry-After": "600" }], 60_000],
     ];
     for (const [name, reply, window] of failures) {
-      it(`sends the checks unmerged on ${name}, warns once, and doesn't read again for ${window} ms`, async () => {
-        const warn = silenceWarnings();
+      it(`sends the checks unmerged on ${name}, logs nothing, and doesn't read again for ${window} ms`, async () => {
+        const logs = recordLogs();
         const { client, configuration } = newClient();
         const counters = countersRecorded(configuration);
         const advance = mockClock();
@@ -713,10 +713,7 @@ describe("batchCheck with mergeEquivalentChecks", () => {
         expect(server.sentChecks).toEqual([...UNMERGED, ...UNMERGED]);
         expect([response.checksSent, second.checksSent]).toEqual([4, 4]);
         expect(second.result.map((r) => r.allowed)).toEqual([true, false, false, false]);
-        expect(warn.mock.callCount()).toBe(1);
-        expect(warn.mock.calls[0].arguments[0]).toBe(
-          `mergeEquivalentChecks: couldn't read authorization model ${MODEL_ID} in store ${STORE_ID} (status: ${reply[0]}). Sending checks unmerged.`,
-        );
+        expect(logs()).toEqual([]);
         expect(counters("fga-client.batch_check.merge_fallback").map((c) => c.attributes[TelemetryAttribute.HttpResponseStatusCode]))
           .toEqual([reply[0], reply[0]]);
         expect(counters("fga-client.model_cache.lookup").map((c) => c.attributes[TelemetryAttribute.FgaClientModelCacheResult]))
@@ -732,7 +729,6 @@ describe("batchCheck with mergeEquivalentChecks", () => {
     }
 
     it("keeps a failed read only for calls with the same Authorization header", async () => {
-      silenceWarnings();
       const { client } = newClient();
       mockClock();
       server.modelReply = () => {
@@ -750,8 +746,9 @@ describe("batchCheck with mergeEquivalentChecks", () => {
 
     // A timeout fails the same way: an error without a response.
     it("sends the checks unmerged on a network error", async () => {
-      const warn = silenceWarnings();
-      const { client } = newClient();
+      const logs = recordLogs();
+      const { client, configuration } = newClient();
+      const counters = countersRecorded(configuration);
       nock.cleanAll();
       nock(BASE_PATH).get(`/stores/${STORE_ID}/authorization-models/${MODEL_ID}`)
         .replyWithError("connection reset");
@@ -761,12 +758,13 @@ describe("batchCheck with mergeEquivalentChecks", () => {
 
       expect(server.sentChecks).toEqual(UNMERGED);
       expect(response.checksSent).toBe(4);
-      expect(warn.mock.callCount()).toBe(1);
-      expect(warn.mock.calls[0].arguments[0]).toMatch(/\(error: .*connection reset\)\. Sending checks unmerged\.$/);
+      expect(counters("fga-client.batch_check.merge_fallback").map((c) => c.attributes[TelemetryAttribute.HttpResponseStatusCode]))
+        .toEqual([undefined]);
+      expect(logs()).toEqual([]);
     });
 
     it("ends a model read that never answers, even with the caller's axios without a timeout, and reads again after the window", async () => {
-      const warn = silenceWarnings();
+      const logs = recordLogs();
       const { client, configuration } = newClient({}, axios.create());
       const counters = countersRecorded(configuration);
       server.modelReply = () => new Promise(() => undefined);
@@ -779,8 +777,7 @@ describe("batchCheck with mergeEquivalentChecks", () => {
       expect(server.sentChecks).toEqual(UNMERGED);
       expect(response.checksSent).toBe(4);
       expect(response.result.map((r) => [r.correlationId, r.allowed])).toEqual([["a", true], ["b", false], ["c", false], ["d", false]]);
-      expect(warn.mock.callCount()).toBe(1);
-      expect(warn.mock.calls[0].arguments[0]).toMatch(/\(error: .*timeout of 10000ms exceeded\)/);
+      expect(logs()).toEqual([]);
       const fallbacks = counters("fga-client.batch_check.merge_fallback");
       expect(fallbacks).toHaveLength(1);
       expect(fallbacks[0].attributes[TelemetryAttribute.HttpResponseStatusCode]).toBeUndefined();
@@ -796,19 +793,20 @@ describe("batchCheck with mergeEquivalentChecks", () => {
     });
 
     it("sends the checks unmerged when the response has no model", async () => {
-      const warn = silenceWarnings();
-      const { client } = newClient();
+      const logs = recordLogs();
+      const { client, configuration } = newClient();
+      const counters = countersRecorded(configuration);
       server.modelReply = () => [200, {}];
 
       const response = await merged(client);
 
       expect(server.sentChecks).toEqual(UNMERGED);
       expect(response.checksSent).toBe(4);
-      expect(warn.mock.callCount()).toBe(1);
+      expect(counters("fga-client.batch_check.merge_fallback")).toHaveLength(1);
+      expect(logs()).toEqual([]);
     });
 
     it("doesn't retry the read, while the checks keep their retries", async () => {
-      silenceWarnings();
       const { client } = newClient();
       server.modelReply = () => [429, {}];
       let batchCheckRequests = 0;
@@ -824,8 +822,8 @@ describe("batchCheck with mergeEquivalentChecks", () => {
       expect(response.result.map((r) => r.allowed)).toEqual([true, true, true, true]);
     });
 
-    it("sends the checks unmerged when grouping fails", async () => {
-      const warn = silenceWarnings();
+    it("sends the checks unmerged when grouping fails, and logs nothing", async () => {
+      const logs = recordLogs();
       mock.method(Aliases.prototype, "resolve", () => {
         throw new Error("boom");
       });
@@ -837,7 +835,7 @@ describe("batchCheck with mergeEquivalentChecks", () => {
       expect(server.sentChecks).toEqual(UNMERGED);
       expect(response.checksSent).toBe(4);
       expect(response.result.map((r) => r.allowed)).toEqual([true, false, false, false]);
-      expect(warn.mock.calls[0].arguments[0]).toBe("mergeEquivalentChecks: couldn't group the checks. Sending checks unmerged.");
+      expect(logs()).toEqual([]);
       expect(counters("fga-client.batch_check.merge_fallback")[0].attributes[TelemetryAttribute.HttpResponseStatusCode])
         .toBeUndefined();
     });
@@ -851,7 +849,6 @@ describe("batchCheck with mergeEquivalentChecks", () => {
       ["the credentials can't read the model", [403, {}], FgaApiAuthenticationError],
     ] as const) {
       it(`fails before sending anything when ${name}, and reads again on the next call`, async () => {
-        const warn = silenceWarnings();
         const { client, configuration } = newClient();
         const counters = countersRecorded(configuration);
         server.modelReply = () => [...reply];
@@ -861,7 +858,6 @@ describe("batchCheck with mergeEquivalentChecks", () => {
 
         expect(server.sent).toHaveLength(0);
         expect(server.modelReads).toHaveLength(2);
-        expect(warn.mock.callCount()).toBe(0);
         // Only the lookups: calls that fail before sending don't count their checks.
         expect(counters("fga-client.model_cache.lookup")).toHaveLength(2);
         expect(counters("fga-client.batch_check.checks_requested")).toHaveLength(0);
@@ -889,7 +885,6 @@ describe("batchCheck with mergeEquivalentChecks", () => {
       ["a network error", "connection reset", FgaError],
     ] as const) {
       it(`fails like the option off on ${name}`, async () => {
-        const warn = silenceWarnings();
         skipRetryWaits();
         const tokenRequests: number[] = [];
 
@@ -910,7 +905,6 @@ describe("batchCheck with mergeEquivalentChecks", () => {
         }
 
         expect(tokenRequests[1]).toBe(tokenRequests[0]);
-        expect(warn.mock.callCount()).toBe(0);
       });
     }
 
@@ -946,7 +940,6 @@ describe("batchCheck with mergeEquivalentChecks", () => {
 
     for (const renewals of [0, 1]) {
       it(`fails without falling back when renewing the token fails after ${renewals} renewals`, async () => {
-        const warn = silenceWarnings();
         const client = newClientWithToken();
         // Expires within the SDK's renewal buffer, so every request gets a new token.
         const shortLived: Reply = [200, { access_token: "token", expires_in: 1 }];
@@ -961,7 +954,6 @@ describe("batchCheck with mergeEquivalentChecks", () => {
 
         expect(error).toBeInstanceOf(FgaApiAuthenticationError);
         expect((error as FgaApiAuthenticationError).statusCode).toBe(429);
-        expect(warn.mock.callCount()).toBe(0);
 
         server.tokenReply = () => shortLived;
         const response = await merged(client);
@@ -972,7 +964,6 @@ describe("batchCheck with mergeEquivalentChecks", () => {
     }
 
     it("sends unmerged when the read fails after the token was renewed", async () => {
-      silenceWarnings();
       const client = newClientWithToken();
       server.tokenReply = () => [200, { access_token: "token", expires_in: 1 }];
       server.modelReply = () => [429, {}];
@@ -1235,7 +1226,6 @@ describe("batchCheck with mergeEquivalentChecks", () => {
     });
 
     it("records a fallback with the status of the failed read", async () => {
-      silenceWarnings();
       const { client, configuration } = newClient();
       const counters = countersRecorded(configuration);
       server.modelReply = () => [429, {}];

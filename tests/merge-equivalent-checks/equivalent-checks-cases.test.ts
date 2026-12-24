@@ -73,13 +73,11 @@ describe("equivalent-checks cases", () => {
       const items = testCase.checks.map(toItem);
       const telemetry = new TelemetryConfiguration();
       const counter = mock.method(telemetry.recorder, "counter", () => undefined as never);
-      const warn = mock.method(console, "warn", () => undefined);
 
       const groups = groupChecks({ value: new Aliases(testCase.model), hit: true }, items, new MergeMetrics(telemetry, "store", "model"));
       const sent = toSentItems(groups, items);
 
-      // Sending them unmerged would warn and count a fallback.
-      expect(warn.mock.callCount()).toBe(0);
+      // Sending them unmerged would count a fallback.
       expect(counter.mock.calls.map((call) => (call.arguments[0] as { name: string }).name))
         .toEqual(["fga-client.model_cache.lookup", "fga-client.batch_check.checks_requested"]);
 

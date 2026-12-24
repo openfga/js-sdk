@@ -126,18 +126,6 @@ export function statusOf(error: unknown): number | undefined {
 }
 
 /**
- * Warns that a model read failed and the checks go out unmerged. Never logs tokens, users, objects or context.
- */
-export function warnModelReadFailed(error: unknown, storeId: string, authorizationModelId: string): void {
-  const status = statusOf(error);
-  const reason = status !== undefined ? `status: ${status}` : `error: ${error instanceof Error ? error.message : String(error)}`;
-  console.warn(
-    `mergeEquivalentChecks: couldn't read authorization model ${authorizationModelId} in store ${storeId} (${reason}). ` +
-    "Sending checks unmerged."
-  );
-}
-
-/**
  * Returns credentials that get their token from `credentials`, so they share it, and throw a
  * {@link TokenRequestError} if they can't get one.
  */

@@ -6,7 +6,7 @@ import { FgaValidationError } from "../errors";
 import { Aliases, Check, Group } from "../internal/equivalent-checks";
 import { MergeMetrics } from "./metrics";
 import type { ModelLookup } from "./model-cache";
-import { callError, modelReadFailsCall, readAuthorizationModel, statusOf, warnModelReadFailed } from "./model-reader";
+import { callError, modelReadFailsCall, readAuthorizationModel, statusOf } from "./model-reader";
 
 // Same rule the server applies to BatchCheckItem.correlation_id (`\w` is ASCII only without the `u` flag):
 // https://github.com/openfga/api/blob/c0650ce2169bcb39a72d73841fb531c200e32248/openfga/v1/openfga_service.proto#L1447
@@ -54,8 +54,7 @@ export function validateCorrelationIdFormat(checks: ClientBatchCheckItem[]): voi
 }
 
 /**
- * Reads a model and works out its aliases, for the model cache. Warns once per failed read that the checks go out
- * unmerged, unless the error fails the call.
+ * Reads a model and works out its aliases, for the model cache.
  */
 export async function readAliases(
   api: OpenFgaApi,
@@ -63,14 +62,7 @@ export async function readAliases(
   authorizationModelId: string,
   headers?: Record<string, string>,
 ): Promise<Aliases> {
-  try {
-    return new Aliases(await readAuthorizationModel(api, storeId, authorizationModelId, headers));
-  } catch (error) {
-    if (!modelReadFailsCall(error)) {
-      warnModelReadFailed(error, storeId, authorizationModelId);
-    }
-    throw error;
-  }
+  return new Aliases(await readAuthorizationModel(api, storeId, authorizationModelId, headers));
 }
 
 /**
@@ -194,9 +186,8 @@ export function unmerged(checks: ClientBatchCheckItem[]): Group[] {
 function resolve(aliases: Aliases, checks: ClientBatchCheckItem[], metrics: MergeMetrics): Group[] {
   try {
     return aliases.resolve(checks.map(toCheck));
-  } catch (error) {
-    // A bug in grouping mustn't break the call.
-    console.warn("mergeEquivalentChecks: couldn't group the checks. Sending checks unmerged.", error);
+  } catch {
+    // A bug in grouping mustn't break the call. Nothing is logged: the fallback metric records it.
     metrics.fallback();
     return unmerged(checks);
   }

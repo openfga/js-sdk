@@ -363,8 +363,7 @@ describe("groupChecks", () => {
     ]);
   });
 
-  it("sends unmerged, without warning, when an error that fails the call came from another call's read", () => {
-    const warn = mock.method(console, "warn", () => undefined);
+  it("sends unmerged when an error that fails the call came from another call's read", () => {
     const missingModel = apiError(FgaApiValidationError, 400, { code: "authorization_model_not_found" });
     const missingStore = apiError(FgaApiNotFoundError, 404, { code: "store_id_not_found" });
     for (const [error, status] of [
@@ -386,7 +385,6 @@ describe("groupChecks", () => {
         ["fga-client.batch_check.checks_requested", undefined],
       ]);
     }
-    expect(warn.mock.callCount()).toBe(0);
   });
 
   it("fails with the error that fails the call, and records only the lookup", () => {
@@ -407,7 +405,7 @@ describe("groupChecks", () => {
     }
   });
 
-  it("sends the checks unmerged and warns when grouping fails", () => {
+  it("sends the checks unmerged when grouping fails, without a warning", () => {
     const warn = mock.method(console, "warn", () => undefined);
     const { metrics, recorded } = recordedMetrics();
     const items = checks();
@@ -418,8 +416,7 @@ describe("groupChecks", () => {
     const result = groupChecks({ value: aliases, hit: false }, items, metrics);
 
     expect(result).toEqual(unmerged(items));
-    expect(warn.mock.callCount()).toBe(1);
-    expect(warn.mock.calls[0].arguments[0]).toBe("mergeEquivalentChecks: couldn't group the checks. Sending checks unmerged.");
+    expect(warn.mock.callCount()).toBe(0);
     const fallback = recorded().find((metric) => metric.name === "fga-client.batch_check.merge_fallback");
     expect(fallback?.attributes).toEqual({
       [TelemetryAttribute.FgaClientRequestStoreId]: STORE_ID,
