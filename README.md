@@ -701,12 +701,7 @@ result = [{
 
 ###### Merge equivalent checks
 
-Set `mergeEquivalentChecks` to `true` to send equivalent checks only once. The SDK copies the result, including any error, back to every check in the group.
-
-The SDK can merge checks with the same user, object, context, and contextual tuples in two cases.
-
-- The checks use the same relation.
-- One relation is an alias of the other, such as `define can_view: viewer`, or the relations resolve to the same relation through aliases.
+Set `mergeEquivalentChecks` to `true` to send equivalent checks only once. Each of them still gets the result, including any error. Checks are equivalent when they have the same user, object, context and contextual tuples, and their relations are the same or aliases of the same relation, like `define can_view: viewer`.
 
 ```javascript
 const checks = [
@@ -721,36 +716,15 @@ const options = {
 const response = await fgaClient.batchCheck({ checks }, options);
 ```
 
-`response.checksSent` is the number of checks the SDK actually sent to the server. Compare it with the number of checks you passed in to see how many were merged. It's `undefined` when the option is off.
+`response.checksSent` is how many checks were sent. It's `undefined` when the option is off.
 
 The option is off by default.
 
-- Leave `mergeEquivalentChecks` out, or set it to `false` or `null`, to keep it off. Any other value that isn't a boolean, like `"true"`, throws a `FgaValidationError`.
-- Set an authorization model ID and use credentials that can read the model. A missing model or store, a model read that returns 401 or 403, or failure to get an access token fails the call before sending any checks. A call that was waiting for another call's read of the model sends its checks unmerged instead, so its own credentials decide.
-- Reuse the client to avoid extra model reads. Each client caches up to 32 models, evicts the least recently used model when the cache is full, and reads an evicted model again when needed. Concurrent calls for the same uncached model that send the same `Authorization` header share one read, which uses the headers of the call that started it.
-- If a model read times out or returns an error such as 429 or 5xx, the SDK sends the checks unmerged. It skips retries for that read. For the response's `Retry-After` if it's positive (up to 60 seconds), or else 1 second, calls with the same `Authorization` header send their checks unmerged without reading the model again.
-- Provide unique correlation IDs that match `^[\w\d-]{1,36}$` (ASCII), or leave them unset and let the SDK generate them.
-- For batch check and model cache metrics, see [OpenTelemetry](docs/opentelemetry.md).
-
-#### Expand
-
-Expands the relationships in userset tree format.
-
-[API Documentation](https://openfga.dev/api/service#/Relationship%20Queries/Expand)
-
-```javascript
-const options = {};
-
-// To override the authorization model id for this request
-options.authorizationModelId = "01GXSA8YR785C4FYS3C0RTG7B1";
-
-const { tree } = await fgaClient.expand({
-  relation: "viewer",
-  object: "document:0192ab2a-d83f-756d-9397-c5ed9f3cb69a",
-}, options);
-
-// tree  = { root: { name: "document:0192ab2a-d83f-756d-9397-c5ed9f3cb69a#viewer", leaf: { users: { users: ["user:81684243-9356-4421-8fbf-a4f8d36aa31b", "user:f52a4f7a-054d-47ff-bb6e-3ac81269988f"] } } } }
-```
+- Needs an authorization model ID, in the options or the configuration.
+- Reuse the client: it caches the models it reads.
+- If the model can't be read, for example on a 429 or 5xx, the checks are sent unmerged. A 401 or 403, a missing store or model, or no access token fails the call.
+- For metrics, see [OpenTelemetry](docs/opentelemetry.md).
+- For the full rules, see the [RFC](https://github.com/openfga/rfcs/blob/main/20261106-sdk-batch-check-merge-equivalent-checks.md).
 
 ##### List Objects
 
