@@ -33,8 +33,8 @@ export interface ModelCacheOptions {
   failureWindow?: (error: unknown) => number;
 }
 
-// A failed read's error, kept until `until` (from performance.now).
-type Failure = { error: unknown; until: number };
+// A failed read's error for the model `model`, kept until `until` (from performance.now).
+type Failure = { model: string; error: unknown; until: number };
 
 /**
  * An in-memory cache of values worked out from authorization models, used by batchCheck's
@@ -98,10 +98,10 @@ export class ModelCache<T> {
       .then(() => this.read(storeId, authorizationModelId, headers))
       .then((value) => {
         this.store(key, value);
-        this.failures.delete(readKey);
+        this.forgetFailures(key);
         return value;
       }, (error) => {
-        this.keepFailure(readKey, error);
+        this.keepFailure(key, readKey, error);
         throw error;
       })
       .finally(() => this.reads.delete(readKey));
@@ -109,22 +109,31 @@ export class ModelCache<T> {
     return read;
   }
 
+  // Drops the model's kept failures, whatever their headers: the model is cached now.
+  private forgetFailures(key: string): void {
+    for (const [readKey, failure] of this.failures) {
+      if (failure.model === key) {
+        this.failures.delete(readKey);
+      }
+    }
+  }
+
   // Keeps the error for its window. When full, drops the expired ones first, and keeps nothing if none expired.
-  private keepFailure(readKey: string, error: unknown): void {
+  private keepFailure(key: string, readKey: string, error: unknown): void {
     const window = this.failureWindow(error);
     if (window <= 0) {
       return;
     }
     const now = performance.now();
     if (this.failures.size >= this.maxFailures) {
-      for (const [key, failure] of this.failures) {
+      for (const [other, failure] of this.failures) {
         if (failure.until <= now) {
-          this.failures.delete(key);
+          this.failures.delete(other);
         }
       }
     }
     if (this.failures.size < this.maxFailures) {
-      this.failures.set(readKey, { error, until: now + window });
+      this.failures.set(readKey, { model: key, error, until: now + window });
     }
   }
 

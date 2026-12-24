@@ -363,13 +363,32 @@ describe("groupChecks", () => {
     ]);
   });
 
+  it("sends unmerged on a 401 or 403, from its own read or another call's, with the status", () => {
+    for (const [error, started] of [
+      [apiError(FgaApiAuthenticationError, 401), true],
+      [apiError(FgaApiAuthenticationError, 403), true],
+      [apiError(FgaApiAuthenticationError, 401), false],
+      [apiError(FgaApiAuthenticationError, 403), false],
+    ] as const) {
+      const { metrics, recorded } = recordedMetrics();
+      const items = checks();
+
+      const result = groupChecks({ error, hit: false, started }, items, metrics);
+
+      expect(result).toEqual(unmerged(items));
+      expect(recorded().map((metric) => [metric.name, metric.attributes[TelemetryAttribute.HttpResponseStatusCode]])).toEqual([
+        ["fga-client.model_cache.lookup", undefined],
+        ["fga-client.batch_check.merge_fallback", error.statusCode],
+        ["fga-client.batch_check.checks_requested", undefined],
+      ]);
+    }
+  });
+
   it("sends unmerged when an error that fails the call came from another call's read", () => {
     const missingModel = apiError(FgaApiValidationError, 400, { code: "authorization_model_not_found" });
     const missingStore = apiError(FgaApiNotFoundError, 404, { code: "store_id_not_found" });
     for (const [error, status] of [
       [new TokenRequestError(new FgaError("token request failed")), undefined],
-      [apiError(FgaApiAuthenticationError, 401), 401],
-      [apiError(FgaApiAuthenticationError, 403), 403],
       [missingModel, 400],
       [missingStore, 404],
     ] as const) {
@@ -389,8 +408,8 @@ describe("groupChecks", () => {
 
   it("fails with the error that fails the call, and records only the lookup", () => {
     const tokenError = new FgaError("token request failed");
-    const forbidden = apiError(FgaApiAuthenticationError, 403);
-    for (const [lookupError, thrown] of [[new TokenRequestError(tokenError), tokenError], [forbidden, forbidden]]) {
+    const missingModel = apiError(FgaApiValidationError, 400, { code: "authorization_model_not_found" });
+    for (const [lookupError, thrown] of [[new TokenRequestError(tokenError), tokenError], [missingModel, missingModel]]) {
       const { metrics, recorded } = recordedMetrics();
 
       let error: unknown;

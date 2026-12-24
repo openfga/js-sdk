@@ -3,7 +3,7 @@ import nock from "nock";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 
 import { Aliases } from "../../internal/equivalent-checks";
-import { DEFAULT_FAILURE_WINDOW_MS } from "../../merge-equivalent-checks/model-reader";
+import { AUTH_FAILURE_WINDOW_MS, DEFAULT_FAILURE_WINDOW_MS } from "../../merge-equivalent-checks/model-reader";
 import {
   AuthorizationModel,
   BatchCheckItem,
@@ -640,35 +640,35 @@ describe("batchCheck with mergeEquivalentChecks", () => {
       };
 
       // The second call starts while the first one's read is in flight.
-      const bad = rejection(merged(client, checks(), { headers: { Authorization: "Bearer bad" } }));
+      const bad = merged(client, checks(), { headers: { Authorization: "Bearer bad" } });
       const good = merged(client, checks(), { headers: { authorization: "Bearer good" } });
 
-      expect(await bad).toBeInstanceOf(FgaApiAuthenticationError);
-      expect((await good).checksSent).toBe(2);
+      expect([(await bad).checksSent, (await good).checksSent]).toEqual([4, 2]);
       expect(server.modelReads.map((read) => read.headers.get("authorization"))).toEqual(["Bearer bad", "Bearer good"]);
-      expect(server.sentChecks).toEqual(MERGED);
     });
 
-    it("sends unmerged instead of failing when another call's read failed on that call's own credentials", async () => {
+    it("sends unmerged instead of failing when another call's read failed in a way that fails the call", async () => {
       const logs = recordLogs();
       const { client, configuration } = newClient();
       const counters = countersRecorded(configuration);
       server.modelReply = () => {
         const { headers } = server.modelReads[server.modelReads.length - 1];
-        return headers.get("x-api-key") === "bad" ? [401, {}] : [200, { authorization_model: MODEL }];
+        return headers.get("x-api-key") === "bad"
+          ? [400, { code: "authorization_model_not_found", message: "not found" }]
+          : [200, { authorization_model: MODEL }];
       };
 
       // Same Authorization header (none), so the second call joins the first one's read.
       const bad = rejection(merged(client, checks(), { headers: { "X-Api-Key": "bad" } }));
       const good = merged(client, checks(), { headers: { "X-Api-Key": "good" } });
 
-      expect(await bad).toBeInstanceOf(FgaApiAuthenticationError);
+      expect(await bad).toBeInstanceOf(FgaApiValidationError);
       expect((await good).checksSent).toBe(4);
       expect(server.modelReads).toHaveLength(1);
       expect(server.sentChecks).toEqual(UNMERGED);
       expect(server.sentHeaders.map((headers) => headers.get("x-api-key"))).toEqual(["good"]);
       expect(counters("fga-client.batch_check.merge_fallback").map((c) => c.attributes[TelemetryAttribute.HttpResponseStatusCode]))
-        .toEqual([401]);
+        .toEqual([400]);
       expect(logs()).toEqual([]);
 
       // Nothing was kept: the next call reads the model again, and merges.
@@ -841,12 +841,81 @@ describe("batchCheck with mergeEquivalentChecks", () => {
     });
   });
 
+  describe("when the model read gets a 401 or 403", () => {
+    for (const status of [401, 403]) {
+      it(`sends unmerged on a ${status} with the status, skips the read for 5 minutes, then reads again`, async () => {
+        const logs = recordLogs();
+        const { client, configuration } = newClient();
+        const counters = countersRecorded(configuration);
+        const advance = mockClock();
+        // Its Retry-After doesn't shorten the 5 minutes.
+        server.modelReply = () => [status, {}, { "Retry-After": "1" }];
+
+        const first = await merged(client);
+        advance(AUTH_FAILURE_WINDOW_MS - 1);
+        const second = await merged(client);
+
+        expect(server.modelReads).toHaveLength(1);
+        expect(server.sentChecks).toEqual([...UNMERGED, ...UNMERGED]);
+        expect([first.checksSent, second.checksSent]).toEqual([4, 4]);
+        expect(first.result.map((r) => [r.correlationId, r.allowed, r.error])).toEqual([
+          ["a", true, undefined], ["b", false, undefined], ["c", false, undefined], ["d", false, undefined],
+        ]);
+        expect(counters("fga-client.batch_check.merge_fallback").map((c) => c.attributes[TelemetryAttribute.HttpResponseStatusCode]))
+          .toEqual([status, status]);
+        expect(counters("fga-client.model_cache.lookup").map((c) => c.attributes[TelemetryAttribute.FgaClientModelCacheResult]))
+          .toEqual(["miss", "miss"]);
+        expect(logs()).toEqual([]);
+
+        advance(1);
+        server.modelReply = () => [200, { authorization_model: MODEL }];
+        const third = await merged(client);
+
+        expect(server.modelReads).toHaveLength(2);
+        expect(third.checksSent).toBe(2);
+      });
+
+      it(`sends unmerged for a call that joined a read that got a ${status}`, async () => {
+        const { client, configuration } = newClient();
+        const counters = countersRecorded(configuration);
+        mockClock();
+        server.modelReply = () => [status, {}];
+
+        // Same Authorization header (none), so the second call joins the first one's read.
+        const responses = await Promise.all([
+          merged(client, checks(), { headers: { "X-Api-Key": "a" } }),
+          merged(client, checks(), { headers: { "X-Api-Key": "b" } }),
+        ]);
+
+        expect(server.modelReads).toHaveLength(1);
+        expect(responses.map((response) => response.checksSent)).toEqual([4, 4]);
+        expect(counters("fga-client.batch_check.merge_fallback").map((c) => c.attributes[TelemetryAttribute.HttpResponseStatusCode]))
+          .toEqual([status, status]);
+      });
+    }
+
+    it("lets a model cached by other credentials win, and drops the remembered 403 once it's cached", async () => {
+      const { client } = newClient();
+      mockClock();
+      server.modelReply = () => {
+        const { headers } = server.modelReads[server.modelReads.length - 1];
+        return headers.get("authorization") === "Bearer bad" ? [403, {}] : [200, { authorization_model: MODEL }];
+      };
+      const bad = { headers: { Authorization: "Bearer bad" } };
+
+      expect((await merged(client, checks(), bad)).checksSent).toBe(4);
+      expect((await merged(client, checks(), { headers: { Authorization: "Bearer good" } })).checksSent).toBe(2);
+      expect((await merged(client, checks(), bad)).checksSent).toBe(2);
+
+      expect(server.modelReads).toHaveLength(2);
+      expect(client["modelCache"]["failures"].size).toBe(0);
+    });
+  });
+
   describe("when the model read fails the call", () => {
     for (const [name, reply, errorType] of [
       ["the model doesn't exist", [400, { code: "authorization_model_not_found", message: "not found" }], FgaApiValidationError],
       ["the store doesn't exist", [404, { code: "store_id_not_found", message: "not found" }], FgaApiNotFoundError],
-      ["the credentials are rejected", [401, {}], FgaApiAuthenticationError],
-      ["the credentials can't read the model", [403, {}], FgaApiAuthenticationError],
     ] as const) {
       it(`fails before sending anything when ${name}, and reads again on the next call`, async () => {
         const { client, configuration } = newClient();

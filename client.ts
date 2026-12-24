@@ -183,8 +183,9 @@ export interface ClientBatchCheckRequestOpts {
     maxBatchSize?: number;
     /**
      * Send checks that are certain to get the same answer only once, and copy the answer back to each of them.
-     * Needs an authorization model ID, and read access to that model. Off by default; `undefined` and `null`
-     * keep it off, and any other value that isn't a boolean throws a `FgaValidationError`.
+     * Needs an authorization model ID. Without read access to that model, the checks are sent unmerged. Off by
+     * default; `undefined` and `null` keep it off, and any other value that isn't a boolean throws a
+     * `FgaValidationError`.
      */
     mergeEquivalentChecks?: boolean;
 }
@@ -826,7 +827,7 @@ export class OpenFgaClient extends BaseAPI {
    * @param {number} [options.maxBatchSize] - Max number of checks to include in a single batch check request. Defaults to `50`.
    * @param {string} [options.authorizationModelId] - Overrides the authorization model id in the configuration.
    * @param {string} [options.consistency] - 
-   * @param {boolean} [options.mergeEquivalentChecks] - Send checks that are certain to get the same answer only once. Requires an authorization model id and read access to that model. Defaults to `false`
+   * @param {boolean} [options.mergeEquivalentChecks] - Send checks that are certain to get the same answer only once. Requires an authorization model id, and merges only with read access to that model. Defaults to `false`
    * @param {object} [options.headers] - Custom headers to send alongside the request
    * @param {object} [options.retryParams] - Override the retry parameters for this request
    * @param {number} [options.retryParams.maxRetry] - Override the max number of retries on each API request

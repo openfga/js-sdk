@@ -4,6 +4,7 @@ import nock from "nock";
 import { afterEach, describe, it, mock } from "node:test";
 
 import {
+  AUTH_FAILURE_WINDOW_MS,
   DEFAULT_FAILURE_WINDOW_MS,
   MAX_FAILURE_WINDOW_MS,
   modelReadFailsCall,
@@ -202,8 +203,8 @@ describe("modelReadFailsCall", () => {
   for (const [name, status, body, errorType, failsCall] of [
     ["the model doesn't exist", 400, { code: "authorization_model_not_found", message: "not found" }, FgaApiValidationError, true],
     ["the store doesn't exist", 404, { code: "store_id_not_found", message: "not found" }, FgaApiNotFoundError, true],
-    ["the credentials are rejected", 401, {}, FgaApiAuthenticationError, true],
-    ["the credentials can't read the model", 403, {}, FgaApiAuthenticationError, true],
+    ["the credentials are rejected", 401, {}, FgaApiAuthenticationError, false],
+    ["the credentials can't read the model", 403, {}, FgaApiAuthenticationError, false],
     ["another validation error", 400, { code: "validation_error", message: "invalid" }, FgaApiValidationError, false],
     ["another not found error", 404, { code: "undefined_endpoint", message: "not found" }, FgaApiNotFoundError, false],
     ["the read is rate limited", 429, {}, FgaApiRateLimitExceededError, false],
@@ -278,12 +279,25 @@ describe("modelReadFailureWindow", () => {
     expect(modelReadFailureWindow(new TypeError("not a model"))).toBe(DEFAULT_FAILURE_WINDOW_MS);
   });
 
-  it("is 0 for an error that fails the call, even with a Retry-After", async () => {
-    const forbidden = await failedRead(403, { "Retry-After": "5" });
-    const missing = await failedRead(400, {}, { code: "authorization_model_not_found", message: "not found" });
+  for (const status of [401, 403]) {
+    it(`is 5 minutes for a ${status}, whatever its Retry-After`, async () => {
+      const windows = [
+        modelReadFailureWindow(await failedRead(status)),
+        modelReadFailureWindow(await failedRead(status, { "Retry-After": "5" })),
+        modelReadFailureWindow(await failedRead(status, { "Retry-After": "0" })),
+      ];
 
-    expect(modelReadFailureWindow(forbidden)).toBe(0);
+      expect(AUTH_FAILURE_WINDOW_MS).toBe(300_000);
+      expect(windows).toEqual([AUTH_FAILURE_WINDOW_MS, AUTH_FAILURE_WINDOW_MS, AUTH_FAILURE_WINDOW_MS]);
+    });
+  }
+
+  it("is 0 for an error that fails the call, even with a Retry-After", async () => {
+    const missing = await failedRead(400, { "Retry-After": "5" }, { code: "authorization_model_not_found", message: "not found" });
+    const tokenRejected = new TokenRequestError(await failedRead(401));
+
     expect(modelReadFailureWindow(missing)).toBe(0);
+    expect(modelReadFailureWindow(tokenRejected)).toBe(0);
     expect(modelReadFailureWindow(new TokenRequestError(new FgaError("token")))).toBe(0);
   });
 });

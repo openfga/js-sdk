@@ -84,9 +84,9 @@ export function groupChecks(lookup: ModelLookup<Aliases>, checks: ClientBatchChe
 
   let groups: Group[];
   if ("error" in lookup) {
-    // BatchCheck would fail too without a token or if the model or store is missing, and falling back on a 401
-    // or 403 would hide wrong credentials. A call that joined another call's read sends unmerged instead, so its
-    // own credentials decide, as with the option off.
+    // BatchCheck would fail too without a token or if the model or store is missing. A call that joined another
+    // call's read sends unmerged instead, so its own credentials decide, as with the option off. A 401 or 403
+    // always falls back: the credentials may run BatchCheck without reading models (openfga/rfcs#44).
     if (lookup.started && modelReadFailsCall(lookup.error)) {
       throw callError(lookup.error);
     }

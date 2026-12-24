@@ -72,10 +72,10 @@ export function modelReadTimeout(baseOptions: object | undefined, axios: AxiosIn
 
 /**
  * Whether a model read error fails the batchCheck call instead of sending the checks unmerged: the SDK couldn't
- * get an access token, the credentials can't read the model (a 401 or 403), or the model or store doesn't exist.
+ * get an access token, or the model or store doesn't exist. A 401 or 403 falls back (openfga/rfcs#44).
  */
 export function modelReadFailsCall(error: unknown): boolean {
-  if (error instanceof TokenRequestError || error instanceof FgaApiAuthenticationError) {
+  if (error instanceof TokenRequestError) {
     return true;
   }
   return (error instanceof FgaApiValidationError || error instanceof FgaApiNotFoundError)
@@ -86,6 +86,8 @@ export function modelReadFailsCall(error: unknown): boolean {
 // it's positive, at most MAX_FAILURE_WINDOW_MS, else DEFAULT_FAILURE_WINDOW_MS.
 export const DEFAULT_FAILURE_WINDOW_MS = 1_000;
 export const MAX_FAILURE_WINDOW_MS = 60_000;
+// After a 401 or 403, whatever its Retry-After: credentials that can't read the model won't soon be able to.
+export const AUTH_FAILURE_WINDOW_MS = 5 * 60_000;
 
 /**
  * How long, in milliseconds, the model cache keeps a failed read's error. 0 for an error that fails the call.
@@ -93,6 +95,9 @@ export const MAX_FAILURE_WINDOW_MS = 60_000;
 export function modelReadFailureWindow(error: unknown): number {
   if (modelReadFailsCall(error)) {
     return 0;
+  }
+  if (error instanceof FgaApiAuthenticationError) {
+    return AUTH_FAILURE_WINDOW_MS;
   }
   const retryAfter = retryAfterMs(error);
   return retryAfter > 0 ? Math.min(retryAfter, MAX_FAILURE_WINDOW_MS) : DEFAULT_FAILURE_WINDOW_MS;

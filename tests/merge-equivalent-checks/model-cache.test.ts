@@ -291,17 +291,24 @@ describe("ModelCache", () => {
     expect(cache["failures"].size).toBe(0);
   });
 
-  it("drops a key's kept failure when its read succeeds", async () => {
-    const release = deferred<string>();
-    const cache = new ModelCache(() => release.promise, { failureWindow: () => 1_000 });
+  it("drops the model's kept failures, whatever their headers, when a read of it succeeds", async () => {
+    mockClock();
+    const cache = new ModelCache(async (_store, _model, headers) => {
+      if (headers?.Authorization !== "Bearer good") {
+        throw new Error("forbidden");
+      }
+      return "aliases";
+    }, { failureWindow: () => 1_000 });
+    const kept = () => [...cache["failures"].keys()].map((key) => JSON.parse(key));
 
-    const lookup = cache.lookup("store", "model");
-    // A failure for the key that turns up while its read is in flight.
-    cache["failures"].set(JSON.stringify(["store", "model", []]), { error: new Error("old"), until: Infinity });
-    release.resolve("aliases");
+    await cache.lookup("store", "model", { Authorization: "Bearer a" });
+    await cache.lookup("store", "model", { Authorization: "Bearer b" });
+    await cache.lookup("store", "other", { Authorization: "Bearer a" });
+    expect(kept()).toHaveLength(3);
 
-    expect(valueOf(await lookup)).toBe("aliases");
-    expect(cache["failures"].size).toBe(0);
+    expect(valueOf(await cache.lookup("store", "model", { Authorization: "Bearer good" }))).toBe("aliases");
+
+    expect(kept()).toEqual([["store", "other", ["Bearer a"]]]);
   });
 
   for (const [maxFailures, kept] of [[2, ["b", "c"]], [3, ["a", "b", "c"]]] as const) {
