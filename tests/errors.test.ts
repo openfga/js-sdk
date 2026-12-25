@@ -1,4 +1,4 @@
-import { FgaError, FgaApiError } from "../errors";
+import { FgaError, FgaApiAuthenticationError, FgaApiError } from "../errors";
 import { describe, test } from "node:test";
 import { expect } from "./helpers/expect";
 import {
@@ -175,5 +175,25 @@ describe("errors.ts", () => {
       expect(JSON.stringify(err).includes(bearerToken)).toBe(false);
       expect(Object.keys(err).includes("requestHeaders")).toBe(false);
     });
+  });
+
+  describe("requestId", () => {
+    const cases: [string, Record<string, string>, string | undefined][] = [
+      ["Fga-Request-Id", { "Fga-Request-Id": "fga-id" }, "fga-id"],
+      ["X-Request-Id when Fga-Request-Id is missing", { "X-Request-Id": "x-id" }, "x-id"],
+      ["X-Request-Id when Fga-Request-Id is empty", { "Fga-Request-Id": "", "X-Request-Id": "x-id" }, "x-id"],
+      ["Fga-Request-Id when both are present", { "X-Request-Id": "x-id", "Fga-Request-Id": "fga-id" }, "fga-id"],
+      ["nothing when neither is present", {}, undefined],
+    ];
+
+    for (const ErrorClass of [FgaApiError, FgaApiAuthenticationError]) {
+      for (const [name, headers, expected] of cases) {
+        test(`${ErrorClass.name} should use ${name}`, () => {
+          const err = new ErrorClass({ response: { status: 401, data: {}, headers } } as any);
+
+          expect(err.requestId).toBe(expected);
+        });
+      }
+    }
   });
 });
