@@ -34,8 +34,10 @@ In cases when metrics events are sent, they will not be viewable outside of infr
 | `url.full`                     | `string`  | No                 | The full URL of the request                                                         |
 | `url.scheme`                   | `string`  | No                 | HTTP Scheme of the request (http/https)                                             |
 | `http.request.resend_count`    | `int`     | Yes                | The number of retries attempted                                                     |
-| `http.client.request.duration` | `int`     | No                 | Elapsed time measured by the SDK in milliseconds, including retries                  |
+| `http.client.request.duration` | `int`     | No                 | SDK elapsed time in milliseconds, including retries for API calls (see below)        |
 | `http.server.request.duration` | `int`     | No                 | Server processing time in milliseconds from the `fga-query-duration-ms` header         |
+
+For `fga-client.credentials.request`, the SDK starts timing after the token request and its retries finish. The `http.client.request.duration` attribute on this counter excludes token request latency.
 
 ## Default attributes
 
@@ -47,9 +49,11 @@ Similarly, the `fga-client.http_request.duration` metric is disabled by default 
 
 ## Choosing metrics
 
-Omit `telemetry.metrics` to use the default metrics and their default attributes. When you supply a `metrics` object, the SDK enables only the metrics you list. An empty object (`metrics: {}`) disables all metrics.
+Omit `telemetry.metrics` to use the default metrics and their default attributes. When you supply a `metrics` object, the SDK disables any metric you omit. An empty object (`metrics: {}`) disables all metrics.
 
-For example, setting only `histogramQueryDuration` also disables the request duration histogram and the credentials counter. To customize query duration while keeping the other defaults, copy the default metrics before overriding that entry.
+If you omit `attributes` from a histogram entry, the SDK records the histogram without attributes. If you omit `attributes` from `counterCredentialsRequest`, the SDK skips the counter entirely. Use `counterCredentialsRequest: { attributes: new Set() }` to record the counter without attributes.
+
+Setting only `histogramQueryDuration` disables the request duration histogram and the credentials counter. To customize query duration while keeping the other defaults, copy the default metrics before overriding that entry.
 
 ```javascript
 const { TelemetryConfiguration, TelemetryAttribute } = require("@openfga/sdk");
