@@ -15,7 +15,7 @@ In cases when metrics events are sent, they will not be viewable outside of infr
 | `fga-client.request.duration`      | Histogram | Yes                | The total request time for FGA requests                                         |
 | `fga-client.query.duration`        | Histogram | Yes                | The amount of time the FGA server took to process the request                   |
 | `fga-client.http_request.duration` | Histogram | No                 | The time for a single HTTP request to complete (including retries)              |
-|` fga-client.credentials.request`   | Counter   | Yes                | The total number of times a new token was requested when using ClientCredentials|
+| `fga-client.credentials.request`   | Counter   | Yes                | The total number of times a new token was requested when using ClientCredentials|
 
 ### Supported attributes
 
@@ -27,15 +27,15 @@ In cases when metrics events are sent, they will not be viewable outside of infr
 | `fga-client.request.model_id`  | `string`  | Yes                | The authorization model ID that was sent as part of the request, if any             |
 | `fga-client.request.client_id` | `string`  | Yes                | The client ID associated with the request, if any                                   |
 | `fga-client.user`              | `string`  | No                 | The user that is associated with the action of the request for check and list users |
-| `http.status_code `            | `int`     | Yes                | The status code of the response                                                     |
+| `http.response.status_code`    | `int`     | Yes                | The status code of the response                                                     |
 | `http.request.method`          | `string`  | No                 | The HTTP method for the request                                                     |
 | `http.host`                    | `string`  | Yes                | Host identifier of the origin the request was sent to                               |
 | `user_agent.original`          | `string`  | Yes                | The user agent used in the query                                                    |
 | `url.full`                     | `string`  | No                 | The full URL of the request                                                         |
 | `url.scheme`                   | `string`  | No                 | HTTP Scheme of the request (http/https)                                             |
 | `http.request.resend_count`    | `int`     | Yes                | The number of retries attempted                                                     |
-| `http.client.request.duration` | `int`     | No                 | Time taken by the FGA server to process and evaluate the request, rounded to the nearest milliseconds   |
-| `http.server.request.duration` | `int`     | No                 | The number of retries attempted                                                     |
+| `http.client.request.duration` | `int`     | No                 | Elapsed time measured by the SDK in milliseconds, including retries                  |
+| `http.server.request.duration` | `int`     | No                 | Server processing time in milliseconds from the `fga-query-duration-ms` header         |
 
 ## Default attributes
 
@@ -45,8 +45,26 @@ Some attributes, like `fga-client.user` have been disabled by default due to the
 
 Similarly, the `fga-client.http_request.duration` metric is disabled by default because it tracks every individual HTTP request (including each retry attempt), which can generate a high volume of telemetry data and result in increased costs. You can enable it explicitly in your configuration if you need granular per-request metrics.
 
-If your configuration does not specify a given metric, the default attributes for that metric will be used.
+## Choosing metrics
 
+Omit `telemetry.metrics` to use the default metrics and their default attributes. When you supply a `metrics` object, the SDK enables only the metrics you list. An empty object (`metrics: {}`) disables all metrics.
+
+For example, setting only `histogramQueryDuration` also disables the request duration histogram and the credentials counter. To customize query duration while keeping the other defaults, copy the default metrics before overriding that entry.
+
+```javascript
+const { TelemetryConfiguration, TelemetryAttribute } = require("@openfga/sdk");
+
+const telemetry = {
+  metrics: {
+    ...new TelemetryConfiguration().metrics,
+    histogramQueryDuration: {
+      attributes: new Set([TelemetryAttribute.FgaClientRequestStoreId]),
+    },
+  },
+};
+```
+
+Pass `telemetry` to `OpenFgaClient`. The example below shows how to set the attributes for each metric explicitly.
 
 ```javascript
 // define desired telemetry options
