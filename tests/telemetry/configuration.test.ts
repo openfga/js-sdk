@@ -5,7 +5,7 @@ import { describe, test } from "node:test";
 import { expect } from "../helpers/expect";
 
 describe("TelemetryConfiguration", () => {
-  test("should use defaults if not all metrics defined", () => {
+  test("should keep only the specified metrics when given a partial configuration", () => {
     const config = new TelemetryConfiguration({
       [TelemetryMetric.CounterCredentialsRequest]: {},
       [TelemetryMetric.HistogramQueryDuration]: {
@@ -18,7 +18,7 @@ describe("TelemetryConfiguration", () => {
       }
     });
 
-    expect(config.metrics?.counterCredentialsRequest?.attributes).toEqual(undefined);
+    expect(config.metrics?.counterCredentialsRequest).toEqual({});
     expect(config.metrics?.histogramQueryDuration?.attributes).toEqual(new Set<TelemetryAttribute>(
       new Set<TelemetryAttribute>([
         TelemetryAttribute.FgaClientRequestClientId,
@@ -26,7 +26,7 @@ describe("TelemetryConfiguration", () => {
         TelemetryAttribute.UrlScheme,
         TelemetryAttribute.HttpRequestMethod,
       ])));
-    expect(config.metrics?.histogramRequestDuration?.attributes).toEqual(undefined);
+    expect(config.metrics?.histogramRequestDuration).toBeUndefined();
   });
 
   test("should use defaults", () => {
