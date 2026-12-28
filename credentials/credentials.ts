@@ -59,6 +59,15 @@ export class Credentials {
   }
 
   /**
+   * The client ID used by the client credentials flow, or undefined for any other method
+   */
+  public get clientId(): string | undefined {
+    return this.authConfig?.method === CredentialsMethod.ClientCredentials
+      ? this.authConfig.config?.clientId
+      : undefined;
+  }
+
+  /**
    * Sets the default config values
    * @private
    */
