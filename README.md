@@ -643,11 +643,13 @@ const { result } = await fgaClient.batchCheck({
 ```
 
 If you are using an OpenFGA version less than 1.8.0, you can use the `clientBatchCheck` function, 
-which calls `check` in parallel. It will return `allowed: false` if it encounters an error, and will return the error in the body.
+which calls `check` in parallel. If an individual check encounters a non-authentication error, that entry in `result`
+will have `allowed: undefined`, `error`, and `_request`. If an authentication error (`FgaApiAuthenticationError`, such as a `401`/`403` response or a token-exchange API error)
+is encountered, the call rejects.
 If 429s or 5xxs are encountered, the underlying check will retry up to 3 times before giving up.
 
 ```javascript
-const { responses } = await fgaClient.clientBatchCheck([{
+const { result } = await fgaClient.clientBatchCheck([{
   user: "user:81684243-9356-4421-8fbf-a4f8d36aa31b",
   relation: "viewer",
   object: "document:0192ab2d-d36e-7cb3-a4a8-5d1d67a300c5",
@@ -675,13 +677,13 @@ result = [{
     object: "document:0192ab2d-d36e-7cb3-a4a8-5d1d67a300c5",
   }
 }, {
-  allowed: false,
+  allowed: undefined,
+  error: <FgaError ...>,
   _request: {
     user: "user:81684243-9356-4421-8fbf-a4f8d36aa31b",
     relation: "member",
     object: "document:0192ab2d-d36e-7cb3-a4a8-5d1d67a300c5",
-  },
-  err: <FgaError ...>
+  }
 }, {
   allowed: true,
   _request: {
@@ -777,7 +779,7 @@ for await (const response of fgaClient.streamedListObjects(
 
 List the relations a user has with an object. This wraps around [BatchCheck](#batchcheck) to allow checking multiple relationships at once.
 
-Note: Any error encountered when checking any relation will be treated as `allowed: false`;
+Note: Any error encountered when checking any relation will cause `listRelations` to reject with the first error encountered.
 
 ```javascript
 const options = {};
