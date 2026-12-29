@@ -44,6 +44,7 @@ function getRequestMetadataFromPath(path?: string): {
 }
 
 const cFGARequestId = "fga-request-id";
+const cXRequestId = "x-request-id";
 
 function getResponseHeaders(err: AxiosError): any {
   return err.response
@@ -194,7 +195,7 @@ export class FgaApiError extends FgaError {
     this.responseData = err.response?.data;
     this.responseHeader = err.response?.headers;
     const errResponseHeaders = getResponseHeaders(err);
-    this.requestId = errResponseHeaders[cFGARequestId];
+    this.requestId = errResponseHeaders[cFGARequestId] || errResponseHeaders[cXRequestId];
 
     if ((err as Error)?.stack) {
       this.stack = (err as Error).stack;
@@ -342,7 +343,7 @@ export class FgaApiAuthenticationError extends FgaApiError {
     this.apiErrorCode = (err.response?.data as any)?.code;
 
     const errResponseHeaders = getResponseHeaders(err);
-    this.requestId = errResponseHeaders[cFGARequestId];
+    this.requestId = errResponseHeaders[cFGARequestId] || errResponseHeaders[cXRequestId];
 
     const data: any = parseRequestData(this.requestData);
     this.clientId = context?.clientId ?? data?.client_id;
