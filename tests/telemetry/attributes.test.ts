@@ -50,7 +50,7 @@ describe("TelemetryAttributes", () => {
       url: "https://example.com",
       resendCount: 2,
       start: 1000,
-      credentials: { method: "client_credentials", configuration: { clientId: "client-id" } },
+      credentials: { clientId: "client-id" },
     });
 
     expect(result["user_agent.original"]).toEqual("Mozilla/5.0");
@@ -58,6 +58,7 @@ describe("TelemetryAttributes", () => {
     expect(result["http.request.method"]).toEqual("POST");
     expect(result["http.host"]).toEqual("example.com");
     expect(result["url.scheme"]).toEqual("https");
+    expect(result["fga-client.request.client_id"]).toEqual("client-id");
   });
 
   test("should create attributes from response correctly", () => {

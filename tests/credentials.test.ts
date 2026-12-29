@@ -17,6 +17,32 @@ import { expect } from "./helpers/expect";
 describe("Credentials", () => {
   const mockTelemetryConfig: TelemetryConfiguration = new TelemetryConfiguration({});
 
+  describe("clientId", () => {
+    test("should return the client ID for client credentials", () => {
+      const credentials = new Credentials(
+        {
+          method: CredentialsMethod.ClientCredentials,
+          config: {
+            apiTokenIssuer: "issuer.fga.example",
+            apiAudience: OPENFGA_API_AUDIENCE,
+            clientId: OPENFGA_CLIENT_ID,
+            clientSecret: OPENFGA_CLIENT_SECRET,
+          },
+        },
+        undefined,
+        mockTelemetryConfig,
+      );
+
+      expect(credentials.clientId).toBe(OPENFGA_CLIENT_ID);
+    });
+
+    test("should be undefined when the method is not client credentials", () => {
+      const credentials = new Credentials({ method: CredentialsMethod.None }, undefined, mockTelemetryConfig);
+
+      expect(credentials.clientId).toBeUndefined();
+    });
+  });
+
   describe("Refreshing access token", () => {
     test("should use default scheme and token endpoint path when apiTokenIssuer has no scheme and no path", async () => {
       const apiTokenIssuer = "issuer.fga.example";

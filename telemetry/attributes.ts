@@ -66,7 +66,7 @@ export class TelemetryAttributes {
     url?: string;
     resendCount?: number;
     start?: number;
-    credentials?: any;
+    credentials?: { clientId?: string };
     attributes?: Record<string, string | number>;
   }): Record<string, string | number> {
     if (fgaMethod) attributes[TelemetryAttribute.FgaClientRequestMethod] = fgaMethod;
@@ -82,9 +82,7 @@ export class TelemetryAttributes {
 
     if (start) attributes[TelemetryAttribute.HttpClientRequestDuration] = Math.round(performance.now() - start);
     if (resendCount) attributes[TelemetryAttribute.HttpRequestResendCount] = resendCount;
-    if (credentials && credentials.method === "client_credentials") {
-      attributes[TelemetryAttribute.FgaClientRequestClientId] = credentials.configuration.clientId;
-    }
+    if (credentials?.clientId) attributes[TelemetryAttribute.FgaClientRequestClientId] = credentials.clientId;
 
     return attributes;
   }
