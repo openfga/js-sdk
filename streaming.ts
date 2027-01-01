@@ -100,6 +100,14 @@ const createAsyncIterableFromReadable = (readable: any): AsyncIterable<any> => {
   };
 };
 
+function parseNDJSONLine<T>(line: string): T {
+  try {
+    return JSON.parse(line) as T;
+  } catch {
+    throw new Error("Malformed NDJSON line");
+  }
+}
+
 /**
  * Parse newline-delimited JSON (NDJSON) from a Node.js readable stream
  * @param stream - Node.js readable stream, AsyncIterable, string, or Buffer
@@ -129,11 +137,7 @@ export async function* parseNDJSONStream<T = any>(
         continue;
       }
 
-      try {
-        yield JSON.parse(trimmed);
-      } catch (err) {
-        console.warn("Failed to parse JSON line:", err);
-      }
+      yield parseNDJSONLine<T>(trimmed);
     }
     return;
   }
@@ -163,11 +167,7 @@ export async function* parseNDJSONStream<T = any>(
     for (const line of lines) {
       const trimmed = line.trim();
       if (trimmed) {
-        try {
-          yield JSON.parse(trimmed);
-        } catch (err) {
-          console.warn("Failed to parse JSON line:", err);
-        }
+        yield parseNDJSONLine<T>(trimmed);
       }
     }
   }
@@ -177,10 +177,6 @@ export async function* parseNDJSONStream<T = any>(
 
   // Handle any remaining data in buffer
   if (buffer.trim()) {
-    try {
-      yield JSON.parse(buffer);
-    } catch (err) {
-      console.warn("Failed to parse final JSON buffer:", err);
-    }
+    yield parseNDJSONLine<T>(buffer);
   }
 }
