@@ -802,6 +802,68 @@ describe("OpenFGA SDK", function () {
         expect(response.allowed).toBe(true);
       });
     });
+
+    describe("network errors should be retried", () => {
+      const tupleKey = {
+        user: "user:xyz",
+        relation: "viewer",
+        object: "foobar:x",
+      };
+      const socketHangUp = Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+
+      beforeEach(async () => {
+        nocks.tokenExchange(OPENFGA_API_TOKEN_ISSUER, "test-token");
+      });
+
+      it("should retry and succeed after a socket hang up", async () => {
+        fgaApi = new OpenFgaApi({ ...baseConfig, retryParams: GetDefaultRetryParams(2, 10) });
+
+        const failedScope = nock(basePath)
+          .post(`/stores/${storeId}/check`)
+          .replyWithError(socketHangUp);
+        const successScope = nock(basePath)
+          .post(`/stores/${storeId}/check`)
+          .reply(200, { allowed: true });
+
+        const response = await fgaApi.check(baseConfig.storeId!, { tuple_key: tupleKey });
+
+        expect(response.allowed).toBe(true);
+        expect(failedScope.isDone()).toBe(true);
+        expect(successScope.isDone()).toBe(true);
+      });
+
+      it("should retry network errors with the default retry config", async () => {
+        fgaApi = new OpenFgaApi({ ...baseConfig });
+
+        const failedScope = nock(basePath)
+          .post(`/stores/${storeId}/check`)
+          .replyWithError(socketHangUp);
+        const successScope = nock(basePath)
+          .post(`/stores/${storeId}/check`)
+          .reply(200, { allowed: true });
+
+        const response = await fgaApi.check(baseConfig.storeId!, { tuple_key: tupleKey });
+
+        expect(response.allowed).toBe(true);
+        expect(failedScope.isDone()).toBe(true);
+        expect(successScope.isDone()).toBe(true);
+      });
+
+      it("should throw FgaError after exhausting retries on network errors", async () => {
+        fgaApi = new OpenFgaApi({ ...baseConfig, retryParams: GetDefaultRetryParams(2, 10) });
+
+        // 1 initial attempt + 2 retries
+        const scope = nock(basePath)
+          .post(`/stores/${storeId}/check`)
+          .times(3)
+          .replyWithError(socketHangUp);
+
+        await expect(
+          fgaApi.check(baseConfig.storeId!, { tuple_key: tupleKey })
+        ).rejects.toThrow(FgaError);
+        expect(scope.isDone()).toBe(true);
+      });
+    });
   });
 
   describe("error handling for token exchange", () => {
